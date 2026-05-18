@@ -10,28 +10,51 @@ import { DeepSeekMessage, deepSeekService } from '../services/DeepSeekService';
 import { FoodRecognitionResult, doubaoVisionService } from '../services/DoubaoVisionService';
 import { remoteUserStateService } from '../services/RemoteUserStateService';
 import { authService, AuthUser } from '../services/AuthService';
-import { AppPersistentState, AppProfileState, AppRemoteState, AppSessionState, AppHealthState, AuthMode, ChatMessage, ExerciseRecordItem, FavoriteFoodItem, MealRecordItem, MealType, WaterRecordItem, WeightRecordItem } from '../models/AppState';
+import { notificationAvailabilityService, reminderNotificationSyncService } from '../services/ReminderNotificationService';
+import { secureTokenStore } from '../services/SecureTokenStore';
+import { AppPersistentState, AppProfileReminderSettings, AppProfileState, AppRemoteState, AppSessionState, AppHealthState, AuthMode, ChatMessage, ExerciseRecordItem, FavoriteFoodItem, MealRecordItem, MealType, WaterRecordItem, WeeklyReportRecord, WeightRecordItem } from '../models/AppState';
+import { AccountStateReuseContext, ExpandedPersistentState, buildAccountStateReset, buildPersistentStateFromExpandedState, canReuseLocalStateForUser as controllerCanReuseLocalStateForUser, mergeRemoteStateKeepingProfile } from '../models/AccountStateController';
 import { ProfileMenuItem, SuggestionItem } from '../models/PageModels';
-import { buildWaterCardDisplayStateFromTotal } from '../models/WaterDisplay';
+import { appendWaterDraft as controllerAppendWaterDraft, clearWaterDraft as controllerClearWaterDraft, removeWaterDraftDigit as controllerRemoveWaterDraftDigit, saveWaterIntake as controllerSaveWaterIntake } from '../models/WaterRecordController';
+import { buildWaterCardDisplayStateFromTotal, WaterCardDisplayState } from '../models/WaterDisplay';
 import { mealSearchInputMessage, ProfileQuickTagAction, resolveProfileQuickTagAction } from '../models/InteractionActions';
 import { restorePersistedAuthToken, sanitizeSessionForPersistence } from '../models/AuthSessionPersistence';
-import { AchievementSummary, buildAchievementSummary, buildGoalAdjustment, buildHealthDataCsv, buildMonthCalendarDayKeys, buildSmartReminders, buildTrendDaySummaries, calculateWeekLoss, deleteFavoriteFood, firstWeightForDay, GoalAdjustment, latestWeightForDay, SmartReminder, TrendDaySummary, updateFavoriteFood, upsertWeightRecordKeepingBaseline } from '../models/FeatureInsights';
+import { loadSecureSessionRecovery } from '../models/SecureSessionRecovery';
+import { buildSessionRecoveryResult, SessionRecoveryResult } from '../models/SessionRecoveryController';
+import { AchievementSummary, buildAchievementSummary, buildGoalAdjustment, buildMonthCalendarDayKeys, buildSmartReminders, buildTrendDaySummaries, deleteFavoriteFood, firstWeightForDay, GoalAdjustment, latestWeightForDay, SmartReminder, TrendDaySummary, updateFavoriteFood } from '../models/FeatureInsights';
+import { buildCsvExportPreviewState, buildEmptyExportPreviewState, buildJsonExportPreviewState, ExportPreviewState } from '../models/ExportPreviewController';
 import { DrinkPresetItem, ExerciseCategoryItem, ExercisePresetItem, MealActionItem, MealPresetItem, ProfilePanelType, WeeklyWeightPoint } from '../models/IndexModels';
 import { EXERCISE_CATEGORIES, EXERCISE_PRESETS, MEAL_ACTIONS, MEAL_PRESETS, PROFILE_MENU_ITEMS, WATER_PRESETS, createDefaultMessages } from '../models/IndexSeedData';
 import { healthLightColor, healthLightLabel, mealBgColor, mealDisplayName, mealLabel, mealTint } from '../models/MealDisplay';
 import { exerciseCategoryIcon, mealActionIcon, mealTypeIcon, profileMenuIcon, profilePanelIcon, profileQuickTagIcon, profileStatIcon, waterPresetIcon } from '../models/IconResolvers';
 import { currentDayKey as currentDateKey, currentWeekDayKeys as weekDayKeys, dateFromDayKey as dateFromKey, dayKeyFromOffset as dayKeyWithOffset, formatClock as currentClockText, monthTitleFromDayKey as monthTitleFromKey } from '../models/DateTimeUtils';
-import { clampUnitProgress, clampWeightKg as clampPlanWeightKg, displayWeightDraft as formatWeightDraft, parseWeightPlanWeeklyTarget, progressWidth as formatProgressWidth, weightDraftToKg as parseWeightDraftToKg, weightPlanStartWeight as getWeightPlanStartWeight, weightPlanTargetWeight as getWeightPlanTargetWeight, weightPlanValueLabel as getWeightPlanValueLabel, weightPlanValueText as getWeightPlanValueText, weightPlanWeekNumber as getWeightPlanWeekNumber } from '../models/WeightPlan';
-import { exerciseAdjustedCalories as getExerciseAdjustedCalories, exerciseBarHeights as getExerciseBarHeights, exerciseCaloriesForDuration, exerciseDailyAverage as getExerciseDailyAverage, exerciseDurationValue, exerciseGoalDaysThisWeek as getExerciseGoalDaysThisWeek, exerciseOptionsForCategory, exerciseRecordsForDay, exerciseWeekCalories as getExerciseWeekCalories, exerciseWeekLabels as getExerciseWeekLabels, selectedExerciseCalories } from '../models/ExerciseInsights';
+import { clampUnitProgress, parseWeightPlanWeeklyTarget, progressWidth as formatProgressWidth, weightPlanStartWeight as getWeightPlanStartWeight, weightPlanTargetWeight as getWeightPlanTargetWeight, weightPlanValueLabel as getWeightPlanValueLabel, weightPlanValueText as getWeightPlanValueText, weightPlanWeekNumber as getWeightPlanWeekNumber } from '../models/WeightPlan';
+import { adjustWeightDraft as controllerAdjustWeightDraft, isWeightDraftValid as controllerIsWeightDraftValid, recalculateWeekLoss as controllerRecalculateWeekLoss, saveWeightInput as controllerSaveWeightInput, switchWeightUnit as controllerSwitchWeightUnit, updateWeightDraftFromDisplay as controllerUpdateWeightDraftFromDisplay, weightDisplayMax as controllerWeightDisplayMax, weightDisplayMin as controllerWeightDisplayMin, weightDisplayStep as controllerWeightDisplayStep, weightDraftDisplayValue as controllerWeightDraftDisplayValue } from '../models/WeightRecordController';
+import { AddFavoriteFoodResult, AddManualFoodResult, AddMealRecordResult, AdjustScannedCaloriesResult, AssignScannedFoodResult, FavoriteEditorState, MealPanelState, SaveFavoriteEditResult, addFavoriteFood as controllerAddFavoriteFood, addFavoriteFoodRecord as controllerAddFavoriteFoodRecord, addManualFoodRecord as controllerAddManualFoodRecord, adjustScannedCalories as controllerAdjustScannedCalories, appendMealRecord as controllerAppendMealRecord, assignScannedFoodToMeal as controllerAssignScannedFoodToMeal, buildFavoriteEditorClosedState as controllerBuildFavoriteEditorClosedState, buildFavoriteEditorState as controllerBuildFavoriteEditorState, buildMealSheetClosedState as controllerBuildMealSheetClosedState, buildMealSheetOpenedState as controllerBuildMealSheetOpenedState, mealTypeFromLabel as controllerMealTypeFromLabel, removeFavoriteFood as controllerRemoveFavoriteFood, removeMealRecord as controllerRemoveMealRecord, saveFavoriteEdit as controllerSaveFavoriteEdit } from '../models/MealRecordController';
+import { ExercisePanelState, ExerciseSelectionDisplay, ExerciseSelectionResult, appendExerciseRecord as controllerAppendExerciseRecord, buildExerciseHistoryState as controllerBuildExerciseHistoryState, buildExerciseSheetClosedState as controllerBuildExerciseSheetClosedState, buildExerciseSheetOpenedState as controllerBuildExerciseSheetOpenedState, buildSelectedExerciseDisplay as controllerBuildSelectedExerciseDisplay, currentDayExerciseCalories as controllerCurrentDayExerciseCalories, removeExerciseRecord as controllerRemoveExerciseRecord, saveExerciseSelection as controllerSaveExerciseSelection } from '../models/ExerciseRecordController';
+import { ProfileCloseState, ProfileDraftState, ProfileFeedbackActionState, ProfileFeedbackShortcutState, ProfileMenuTarget, ProfilePreferenceState, ProfileQuickTagTarget, ProfileValidationResult, buildProfileFeedbackActionState as controllerBuildProfileFeedbackActionState, buildProfileFeedbackShortcutState as controllerBuildProfileFeedbackShortcutState, buildProfileMenuTarget as controllerBuildProfileMenuTarget, buildProfilePanelCloseState as controllerBuildProfilePanelCloseState, buildProfilePanelState as controllerBuildProfilePanelState, buildProfileQuickTagTarget as controllerBuildProfileQuickTagTarget, buildWeeklyReportActionState as controllerBuildWeeklyReportActionState, toggleProfilePreference as controllerToggleProfilePreference, validateProfileGoal as controllerValidateProfileGoal, validateProfilePassword as controllerValidateProfilePassword, validateProfileSettings as controllerValidateProfileSettings } from '../models/ProfileController';
+import { exerciseAdjustedCalories as getExerciseAdjustedCalories, exerciseBarHeights as getExerciseBarHeights, exerciseDailyAverage as getExerciseDailyAverage, exerciseDurationValue, exerciseGoalDaysThisWeek as getExerciseGoalDaysThisWeek, exerciseOptionsForCategory, exerciseRecordsForDay, exerciseWeekCalories as getExerciseWeekCalories, exerciseWeekLabels as getExerciseWeekLabels } from '../models/ExerciseInsights';
 import { favoriteFoodRowKey as buildFavoriteFoodRowKey, favoriteFoodRows as buildFavoriteFoodRows, mealPresetRowKey as buildMealPresetRowKey, mealPresetRows as buildMealPresetRows } from '../models/CollectionRows';
 import { latestWaterRecord as getLatestWaterRecord, latestWaterRecordForDisplay as getLatestWaterRecordForDisplay, selectedDrinkName as getSelectedDrinkName, waterGoalMl as getWaterGoalMl, waterPresetRows as buildWaterPresetRows, waterProgressPercent as getWaterProgressPercent, waterRecordsForDay } from '../models/WaterInsights';
 import { applyMealCaloriesDelta as calculateMealCaloriesDelta, currentMealCaloriesValue as getCurrentMealCaloriesValue, mealCaloriesForType, mealCalorieTotals, MealCalorieTotals, mealRecordsForType } from '../models/MealInsights';
 import { goalDisplayText as getGoalDisplayText, goalPlanPreview as getGoalPlanPreview, profileBenefitCount as getProfileBenefitCount, profileHealthScore as getProfileHealthScore, profileInitial as getProfileInitial, profileMenuSubtitle as getProfileMenuSubtitle, weeklyGoalValueText as getWeeklyGoalValueText, weeklyProgressSummary as getWeeklyProgressSummary, weeklySuggestionSummary as getWeeklySuggestionSummary, weightTrendSummary as getWeightTrendSummary } from '../models/ProfileInsights';
 import { countMealsForDay, countWaterRecordsForDay, dayRecordDetails as buildDayRecordDetails, trendDayDetailText as buildTrendDayDetailText, weightTextForDay as buildWeightTextForDay } from '../models/TrendDetails';
 import { buildDailyCompletionSummary, DailyCompletionItem, DailyCompletionSummary } from '../models/RecordInsights';
+import { buildDailyCoachState, DailyCoachState, DailyCoachTask } from '../models/DailyCoachController';
 import { buildAiSuggestions, WEEKLY_REPORT_LABEL } from '../models/AiSuggestions';
-import { buildHealthAssistantSystemPrompt, buildWeeklyReportPrompt, HealthPromptContext } from '../models/AiPromptBuilders';
-import { buildDeepSeekMessages as buildDeepSeekMessagePayload, createPendingAiQuestion, messagesForModel, PendingAiQuestion, replaceThinkingMessage } from '../models/AiConversation';
+import { buildHealthAssistantSystemPrompt, HealthPromptContext } from '../models/AiPromptBuilders';
+import { buildDeepSeekMessages as buildDeepSeekMessagePayload, messagesForModel, replaceThinkingMessage } from '../models/AiConversation';
+import { applyReminderSettingsToProfile, buildReminderSettingsFromProfileReminderSettings, normalizeProfileReminderSettings, normalizeReminderSettingsInput } from '../models/ReminderSettingsController';
+import { buildDifferentAccountResetState, buildWeeklyPlannerQuestion, buildWeeklyPlannerState, DifferentAccountResetState, WeeklyPlannerState } from '../models/WeeklyPlannerController';
+import {
+  buildAiConversationErrorWriteback,
+  buildAiConversationReplyWriteback,
+  buildWeeklyReportFlowWriteback,
+  clearAiConversationState,
+  createPendingQuestionFlowState,
+  sendCurrentMessageState,
+  sendSuggestedQuestionState
+} from '../models/AiConversationFlowController';
 import { AuthModule, OnboardingModule } from './modules/AuthModule';
 import { RecordModule } from './modules/RecordModule';
 import { AiModule } from './modules/AiModule';
@@ -52,6 +75,7 @@ struct Index {
   private isStepSensorListening: boolean = false;
   private persistTimerId: number = -1;
   private remoteSyncTimerId: number = -1;
+  private reminderSyncTimerId: number = -1;
   private restoreRecordScrollTimerId: number = -1;
   private weightArcRedrawTimerId: number = -1;
   private isRemoteStateBusy: boolean = false;
@@ -103,6 +127,7 @@ struct Index {
   @State authToken: string = '';
   @State authHint: string = '\u53ef\u4ee5\u5148\u6ce8\u518c\u4e00\u4e2a\u8d26\u53f7\uff0c\u4e5f\u53ef\u4ee5\u76f4\u63a5\u767b\u5f55\u6f14\u793a\u8d26\u53f7';
   @State authProvider: string = 'local';
+  @State isSystemNotificationEnabled: boolean = true;
   @State needsOnboarding: boolean = false;
   @State isOnboardingSubmitting: boolean = false;
   @State onboardingError: string = '';
@@ -195,6 +220,9 @@ struct Index {
   @State mealSearchResults: BooheeFoodItem[] = [];
   @State foodFavorites: FavoriteFoodItem[] = [];
   @State dataExportPreview: string = '';
+  @State dataExportTitle: string = 'CSV 备份';
+  @State dataExportSummaryText: string = '点击底部“生成 CSV 备份”，会把饮食、饮水、体重和运动整理成 CSV 文本。';
+  @State dataExportLineCount: number = 0;
   @State manualFoodNameDraft: string = '';
   @State manualFoodCaloriesDraft: string = '';
   @State manualFoodError: string = '';
@@ -212,6 +240,7 @@ struct Index {
   @State waterRecords: WaterRecordItem[] = [];
   @State weightRecords: WeightRecordItem[] = [];
   @State messages: ChatMessage[] = createDefaultMessages();
+  @State weeklyReports: WeeklyReportRecord[] = [];
 
   private profileMenuItems: ProfileMenuItem[] = PROFILE_MENU_ITEMS;
   private mealActions: MealActionItem[] = MEAL_ACTIONS;
@@ -379,6 +408,7 @@ struct Index {
   aboutToDisappear(): void {
     this.clearPersistTimer();
     this.clearRemoteSyncTimer();
+    this.clearReminderSyncTimer();
     this.clearRestoreRecordScrollTimer();
     this.clearWeightArcRedrawTimer();
     void this.persistAppState();
@@ -393,6 +423,8 @@ struct Index {
     }
     this.ensureDailyHealthStateCurrent();
     await this.restoreRemoteStateIfNeeded();
+    await this.refreshSystemNotificationEnabled();
+    this.queueReminderNotificationSync();
     void this.startStepSync();
   }
 
@@ -409,7 +441,8 @@ struct Index {
         this.activeHealthDayKey = this.currentDayKey();
         return;
       }
-      this.applyPersistentState(savedState);
+      let sessionRecovery: SessionRecoveryResult = await this.loadSessionRecoveryResult(context, savedState.session);
+      this.applyPersistentState(savedState, sessionRecovery);
       this.finalizeRestoredHealthState();
       if (this.weightRecords.length === 0) {
         this.weightRecords = [this.createWeightRecord(this.weight, this.weightUpdateTime, this.currentDayKey())];
@@ -420,45 +453,50 @@ struct Index {
     }
   }
 
-  applyPersistentState(state: AppPersistentState): void {
-    let session: AppSessionState = state.session;
-    let profile: AppProfileState = state.profile;
-    let health: AppHealthState = state.health;
+  applyPersistentState(state: AppPersistentState, sessionRecovery?: SessionRecoveryResult): void {
+    let recoveredSession: SessionRecoveryResult | undefined = sessionRecovery;
+    let expanded: ExpandedPersistentState = buildPersistentStateFromExpandedState({
+      session: state.session,
+      profile: state.profile,
+      health: state.health
+    }, this.currentDayKey(), recoveredSession ? recoveredSession.shouldRestoreSession : undefined,
+      recoveredSession ? recoveredSession.authToken : undefined);
 
-    this.isAuthenticated = session.isAuthenticated;
-    this.authMode = session.authMode;
-    this.authToken = restorePersistedAuthToken(session);
-    this.authHint = session.authHint;
-    this.authProvider = session.authProvider;
-    this.loginEmail = session.loginEmail;
-    this.needsOnboarding = session.needsOnboarding;
-    this.onboardingName = session.onboardingName;
-    this.onboardingGender = session.onboardingGender;
-    this.onboardingAge = session.onboardingAge;
-    this.onboardingHeight = session.onboardingHeight;
-    this.onboardingCurrentWeight = session.onboardingCurrentWeight;
-    this.onboardingTargetWeight = session.onboardingTargetWeight;
-    this.onboardingWeeklyTarget = session.onboardingWeeklyTarget;
+    this.isAuthenticated = expanded.isAuthenticated;
+    this.authMode = expanded.authMode;
+    this.authToken = expanded.authToken;
+    this.authHint = expanded.authHint;
+    this.authProvider = expanded.authProvider;
+    this.loginEmail = expanded.loginEmail;
+    this.needsOnboarding = expanded.needsOnboarding;
+    this.onboardingName = expanded.onboardingName;
+    this.onboardingGender = expanded.onboardingGender;
+    this.onboardingAge = expanded.onboardingAge;
+    this.onboardingHeight = expanded.onboardingHeight;
+    this.onboardingCurrentWeight = expanded.onboardingCurrentWeight;
+    this.onboardingTargetWeight = expanded.onboardingTargetWeight;
+    this.onboardingWeeklyTarget = expanded.onboardingWeeklyTarget;
 
-    this.profileName = profile.profileName;
-    this.profileEmail = profile.profileEmail;
-    this.profileMembership = profile.profileMembership;
-    this.profilePoints = profile.profilePoints;
-    this.profileGoalText = profile.profileGoalText;
-    this.profileSignature = profile.profileSignature;
-    this.profileNameDraft = profile.profileName;
-    this.profileGoalDraft = profile.profileGoalText;
-    this.profileSignatureDraft = profile.profileSignature;
-    this.profileNotificationEnabled = profile.profileNotificationEnabled ?? true;
-    this.profileAiDigestEnabled = profile.profileAiDigestEnabled ?? true;
-    this.profileStepSyncEnabled = profile.profileStepSyncEnabled ?? true;
-    this.profileWaterReminderEnabled = profile.profileWaterReminderEnabled ?? false;
-    this.profileReminderTimeDraft = profile.profileReminderTimeDraft || '21:00';
+    this.profileName = expanded.profile.profileName;
+    this.profileEmail = expanded.profile.profileEmail;
+    this.profileMembership = expanded.profile.profileMembership;
+    this.profilePoints = expanded.profile.profilePoints;
+    this.profileGoalText = expanded.profile.profileGoalText;
+    this.profileSignature = expanded.profile.profileSignature;
+    this.profileNameDraft = expanded.profile.profileName;
+    this.profileGoalDraft = expanded.profile.profileGoalText;
+    this.profileSignatureDraft = expanded.profile.profileSignature;
+    let reminderSettings: AppProfileReminderSettings = normalizeProfileReminderSettings(expanded.profile);
+    this.profileNotificationEnabled = reminderSettings.notificationEnabled;
+    this.profileAiDigestEnabled = reminderSettings.aiDigestEnabled;
+    this.profileStepSyncEnabled = reminderSettings.stepSyncEnabled;
+    this.profileWaterReminderEnabled = reminderSettings.waterReminderEnabled;
+    this.profileReminderTimeDraft = reminderSettings.reminderTime;
 
-    this.activeHealthDayKey = health.activeDayKey || this.currentDayKey();
+    let health: AppHealthState = expanded.health;
+    this.activeHealthDayKey = health.activeDayKey;
     this.selectedTrendDayKey = this.activeHealthDayKey;
-    this.lastCheckInDayKey = health.lastCheckInDayKey
-      || (health.checkedToday ? this.activeHealthDayKey : '');
+    this.lastCheckInDayKey = health.lastCheckInDayKey;
     this.checkedToday = health.checkedToday;
     this.totalCheckIns = health.totalCheckIns;
     this.streakDays = health.streakDays;
@@ -491,11 +529,40 @@ struct Index {
     );
     this.exerciseRecords = Array.isArray(health.exerciseRecords) ? health.exerciseRecords : [];
     this.weightRecords = Array.isArray(health.weightRecords) ? health.weightRecords : [];
-    this.foodFavorites = Array.isArray(health.foodFavorites) ? health.foodFavorites : [];
+    this.foodFavorites = this.normalizeFavoriteFoods(Array.isArray(health.foodFavorites) ? health.foodFavorites : []);
     this.messages = Array.isArray(health.messages) && health.messages.length > 0 ? health.messages : this.messages;
+    this.weeklyReports = Array.isArray(health.weeklyReports) ? health.weeklyReports : [];
+  }
+
+  async loadSessionRecoveryResult(context: common.Context, session: AppSessionState): Promise<SessionRecoveryResult> {
+    return loadSecureSessionRecovery(context, session);
+  }
+
+  currentProfileReminderSettings(): AppProfileReminderSettings {
+    return normalizeReminderSettingsInput({
+      notificationEnabled: this.profileNotificationEnabled,
+      aiDigestEnabled: this.profileAiDigestEnabled,
+      stepSyncEnabled: this.profileStepSyncEnabled,
+      waterReminderEnabled: this.profileWaterReminderEnabled,
+      reminderTime: this.profileReminderTimeDraft
+    });
   }
 
   capturePersistentState(): AppPersistentState {
+    let reminderSettings: AppProfileReminderSettings = this.currentProfileReminderSettings();
+    let profileState: AppProfileState = applyReminderSettingsToProfile({
+      profileName: this.profileName,
+      profileEmail: this.profileEmail,
+      profileMembership: this.profileMembership,
+      profilePoints: this.profilePoints,
+      profileGoalText: this.profileGoalText,
+      profileSignature: this.profileSignature,
+      profileNotificationEnabled: this.profileNotificationEnabled,
+      profileAiDigestEnabled: this.profileAiDigestEnabled,
+      profileStepSyncEnabled: this.profileStepSyncEnabled,
+      profileWaterReminderEnabled: this.profileWaterReminderEnabled,
+      profileReminderTimeDraft: this.profileReminderTimeDraft
+    }, reminderSettings);
     return {
       version: 3,
       session: sanitizeSessionForPersistence({
@@ -513,19 +580,7 @@ struct Index {
         onboardingTargetWeight: this.onboardingTargetWeight,
         onboardingWeeklyTarget: this.onboardingWeeklyTarget
       }),
-      profile: {
-        profileName: this.profileName,
-        profileEmail: this.profileEmail,
-        profileMembership: this.profileMembership,
-        profilePoints: this.profilePoints,
-        profileGoalText: this.profileGoalText,
-        profileSignature: this.profileSignature,
-        profileNotificationEnabled: this.profileNotificationEnabled,
-        profileAiDigestEnabled: this.profileAiDigestEnabled,
-        profileStepSyncEnabled: this.profileStepSyncEnabled,
-        profileWaterReminderEnabled: this.profileWaterReminderEnabled,
-        profileReminderTimeDraft: this.profileReminderTimeDraft
-      },
+      profile: profileState,
       health: {
         activeDayKey: this.activeHealthDayKey,
         lastCheckInDayKey: this.lastCheckInDayKey,
@@ -557,7 +612,8 @@ struct Index {
         exerciseRecords: this.exerciseRecords,
         weightRecords: this.weightRecords,
         foodFavorites: this.foodFavorites,
-        messages: this.messagesForModel(this.messages)
+        messages: this.messagesForModel(this.messages),
+        weeklyReports: this.weeklyReports
       }
     };
   }
@@ -573,11 +629,12 @@ struct Index {
 
   applyRemoteState(state: AppRemoteState): void {
     let localState: AppPersistentState = this.capturePersistentState();
+    let merged: AppRemoteState = mergeRemoteStateKeepingProfile(localState.profile, state);
     this.applyPersistentState({
-      version: state.version,
+      version: merged.version,
       session: localState.session,
-      profile: state.profile,
-      health: state.health
+      profile: merged.profile,
+      health: merged.health
     });
   }
 
@@ -593,6 +650,24 @@ struct Index {
         calories: item.calories,
         time: item.time,
         dayKey: typeof item.dayKey === 'string' && item.dayKey.length > 0 ? item.dayKey : safeDayKey
+      });
+    }
+    return normalized;
+  }
+
+  normalizeFavoriteFoods(favorites: FavoriteFoodItem[]): FavoriteFoodItem[] {
+    let normalized: FavoriteFoodItem[] = [];
+    for (let index = 0; index < favorites.length; index++) {
+      let item: FavoriteFoodItem = favorites[index];
+      normalized.push({
+        id: item.id,
+        name: item.name,
+        calories: item.calories,
+        source: item.source,
+        lastUsedAt: item.lastUsedAt,
+        defaultMealType: item.defaultMealType,
+        recentUseCount: typeof item.recentUseCount === 'number' && item.recentUseCount > 0 ? item.recentUseCount : undefined,
+        lastUsedDayKey: typeof item.lastUsedDayKey === 'string' && item.lastUsedDayKey.length > 0 ? item.lastUsedDayKey : undefined
       });
     }
     return normalized;
@@ -644,6 +719,7 @@ struct Index {
     this.persistTimerId = setTimeout(() => {
       void this.persistAppState();
     }, 400);
+    this.queueReminderNotificationSync();
     this.queueRemoteStateSync();
   }
 
@@ -678,6 +754,46 @@ struct Index {
       clearTimeout(this.remoteSyncTimerId);
       this.remoteSyncTimerId = -1;
     }
+  }
+
+  queueReminderNotificationSync(): void {
+    if (!this.isAppStateReady) {
+      return;
+    }
+
+    this.clearReminderSyncTimer();
+    this.reminderSyncTimerId = setTimeout(() => {
+      this.reminderSyncTimerId = -1;
+      void this.syncReminderNotifications();
+    }, 450);
+  }
+
+  clearReminderSyncTimer(): void {
+    if (this.reminderSyncTimerId >= 0) {
+      clearTimeout(this.reminderSyncTimerId);
+      this.reminderSyncTimerId = -1;
+    }
+  }
+
+  async syncReminderNotifications(): Promise<void> {
+    let settings = buildReminderSettingsFromProfileReminderSettings(this.currentProfileReminderSettings());
+    await reminderNotificationSyncService.sync(settings, this.smartReminders(), Date.now());
+  }
+
+  async refreshSystemNotificationEnabled(): Promise<void> {
+    this.isSystemNotificationEnabled = await notificationAvailabilityService.isEnabled();
+  }
+
+  async openSystemNotificationSettings(): Promise<void> {
+    let context: common.Context | undefined = this.getHostContext();
+    if (context === undefined) {
+      return;
+    }
+    await notificationAvailabilityService.openSettings(context);
+    await this.refreshSystemNotificationEnabled();
+    this.profileActionMessage = this.isSystemNotificationEnabled
+      ? '系统通知已可用，提醒会在下次同步后生效'
+      : '系统通知仍处于关闭状态，请在系统设置中开启';
   }
 
   clearRestoreRecordScrollTimer(): void {
@@ -1535,6 +1651,7 @@ struct Index {
   recordSection() {
     Column({ space: 16 }) {
       this.dailyCompletionCard()
+      this.dailyCoachCard()
       this.smartReminderCard()
       this.trendCalendarCard()
       this.goalAdjustmentCard()
@@ -1617,6 +1734,95 @@ struct Index {
         .borderRadius(14)
         .onClick(() => {
           this.handleDailyCompletionAction();
+        })
+    }
+    .padding(18)
+    .width('100%')
+    .backgroundColor('#FFFFFF')
+    .borderRadius(24)
+    .alignItems(HorizontalAlign.Start)
+  }
+
+  @Builder
+  dailyCoachCard() {
+    this.dailyCoachCardContent(this.dailyCoachState());
+  }
+
+  @Builder
+  dailyCoachCardContent(coachState: DailyCoachState) {
+    Column({ space: 12 }) {
+      Row() {
+        Column({ space: 4 }) {
+          Text('今日教练')
+            .fontSize(18)
+            .fontWeight(FontWeight.Bold)
+            .fontColor('#0F172A')
+
+          Text(coachState.headline)
+            .fontSize(12)
+            .lineHeight(18)
+            .fontColor('#64748B')
+        }
+        .layoutWeight(1)
+        .alignItems(HorizontalAlign.Start)
+
+        Text(`${coachState.focusTask.progressPercent}%`)
+          .fontSize(12)
+          .fontWeight(FontWeight.Bold)
+          .fontColor(coachState.focusTask.tint)
+          .padding({ left: 10, right: 10, top: 6, bottom: 6 })
+          .backgroundColor(coachState.focusTask.bgColor)
+          .borderRadius(12)
+      }
+      .width('100%')
+      .justifyContent(FlexAlign.SpaceBetween)
+      .alignItems(VerticalAlign.Center)
+
+      Column({ space: 8 }) {
+        Text(coachState.focusTask.summary)
+          .fontSize(14)
+          .fontWeight(FontWeight.Bold)
+          .fontColor('#0F172A')
+
+        Text(coachState.focusTask.remainingText)
+          .fontSize(12)
+          .fontColor('#607184')
+      }
+      .width('100%')
+      .padding(14)
+      .backgroundColor(coachState.focusTask.bgColor)
+      .borderRadius(16)
+      .alignItems(HorizontalAlign.Start)
+
+      if (coachState.tasks.length > 0) {
+        Column({ space: 8 }) {
+          ForEach(coachState.tasks, (item: DailyCoachTask) => {
+            Row() {
+              Text(item.title)
+                .fontSize(11)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(item.tint)
+                .padding({ left: 10, right: 10, top: 6, bottom: 6 })
+                .backgroundColor(item.bgColor)
+                .borderRadius(12)
+            }
+            .width('100%')
+          }, (item: DailyCoachTask) => item.id)
+        }
+        .width('100%')
+      }
+
+      Text(coachState.focusTask.actionText)
+        .width('100%')
+        .height(38)
+        .fontSize(14)
+        .fontWeight(FontWeight.Bold)
+        .fontColor('#FFFFFF')
+        .textAlign(TextAlign.Center)
+        .backgroundColor(coachState.focusTask.completed ? '#94A3B8' : coachState.focusTask.tint)
+        .borderRadius(14)
+        .onClick(() => {
+          this.handleDailyCoachAction(coachState.focusTask);
         })
     }
     .padding(18)
@@ -2585,7 +2791,7 @@ struct Index {
         this.exerciseDurationDraft = '';
       } else {
         this.selectedExerciseId = item.id;
-        this.exerciseDurationDraft = item.duration.toString();
+        this.exerciseDurationDraft = '';
       }
     })
   }
@@ -3093,6 +3299,16 @@ struct Index {
       this.exerciseCaloriesBurned, this.hasWeightRecordToday());
   }
 
+  dailyCoachState(): DailyCoachState {
+    return buildDailyCoachState({
+      recordedMealTypeCount: this.todayRecordedMealTypeCount(),
+      water: this.water,
+      waterGoal: this.waterGoalMl(),
+      exerciseCalories: this.exerciseCaloriesBurned,
+      hasWeightToday: this.hasWeightRecordToday()
+    });
+  }
+
   aiSuggestions(): SuggestionItem[] {
     return buildAiSuggestions({
       water: this.water,
@@ -3131,6 +3347,30 @@ struct Index {
       return;
     }
     this.openWeeklyReportInAi();
+  }
+
+  handleDailyCoachAction(task: DailyCoachTask = this.dailyCoachState().focusTask): void {
+    let taskId: string = task.id;
+    this.routeDailyCoachTask(taskId);
+  }
+
+  routeDailyCoachTask(taskId: string): void {
+    if (taskId === 'meal') {
+      this.openMealSheet(this.nextMealTypeToRecord());
+      return;
+    }
+    if (taskId === 'water') {
+      this.openWaterSheet();
+      return;
+    }
+    if (taskId === 'exercise') {
+      this.openExerciseSheet();
+      return;
+    }
+    if (taskId === 'weight') {
+      this.openWeightInput();
+      return;
+    }
   }
 
   nextMealTypeToRecord(): MealType {
@@ -3224,8 +3464,9 @@ struct Index {
 
   smartReminders(): SmartReminder[] {
     let currentHour: number = new Date().getHours();
+    let settings = buildReminderSettingsFromProfileReminderSettings(this.currentProfileReminderSettings());
     return buildSmartReminders(this.currentDayWaterTotal(), this.waterGoalMl(), this.dinnerCalories,
-      this.daysSinceLatestWeight(), currentHour >= 18);
+      this.daysSinceLatestWeight(), currentHour >= 18, settings);
   }
 
   daysSinceLatestWeight(): number {
@@ -3282,6 +3523,10 @@ struct Index {
     };
   }
 
+  weeklyPlannerState(): WeeklyPlannerState {
+    return buildWeeklyPlannerState(this.healthPromptContext(), this.profileWeeklyTargetDraft, this.profileReminderTimeDraft);
+  }
+
   achievementLinesText(): string {
     let summary: AchievementSummary = this.achievementSummary();
     if (summary.lines.length === 0) {
@@ -3291,29 +3536,28 @@ struct Index {
   }
 
   exportHealthData(): void {
-    this.dataExportPreview = buildHealthDataCsv(this.mealRecords, this.waterRecords, this.weightRecords,
-      this.exerciseRecords);
-    this.profileActionMessage = `CSV \u5907\u4efd\u5df2\u751f\u6210\uff0c\u5171 ${this.exportDataLineCount()} \u884c\u8bb0\u5f55`;
+    this.applyExportPreviewState(buildCsvExportPreviewState(this.mealRecords, this.waterRecords, this.weightRecords,
+      this.exerciseRecords));
+  }
+
+  exportHealthDataBackupJson(): void {
+    this.applyExportPreviewState(buildJsonExportPreviewState(this.captureRemoteState()));
   }
 
   exportDataLineCount(): number {
-    if (this.dataExportPreview.length === 0) {
-      return 0;
-    }
-    return this.dataExportPreview.split('\n').length - 1;
+    return this.dataExportLineCount;
   }
 
   dataExportSummary(): string {
-    if (this.dataExportPreview.length === 0) {
-      return '\u70b9\u51fb\u5e95\u90e8\u201c\u751f\u6210 CSV \u5907\u4efd\u201d\uff0c\u4f1a\u628a\u996e\u98df\u3001\u996e\u6c34\u3001\u4f53\u91cd\u548c\u8fd0\u52a8\u6574\u7406\u6210 CSV \u6587\u672c\u3002';
-    }
-    let lines: string[] = this.dataExportPreview.split('\n');
-    let previewLines: string[] = [];
-    let maxLines: number = Math.min(4, lines.length);
-    for (let index = 0; index < maxLines; index++) {
-      previewLines.push(lines[index]);
-    }
-    return previewLines.join('\n');
+    return this.dataExportSummaryText;
+  }
+
+  applyExportPreviewState(state: ExportPreviewState): void {
+    this.dataExportTitle = state.title;
+    this.dataExportPreview = state.preview;
+    this.dataExportSummaryText = state.summary;
+    this.dataExportLineCount = state.lineCount;
+    this.profileActionMessage = state.actionMessage;
   }
 
   awardPoints(points: number): void {
@@ -3356,7 +3600,8 @@ struct Index {
 
   refreshWaterCardState(): void {
     let total: number = Math.max(0, this.water);
-    let cardState = buildWaterCardDisplayStateFromTotal(total, this.waterGoalMl(), this.latestWaterRecordForDisplay());
+    let cardState: WaterCardDisplayState = buildWaterCardDisplayStateFromTotal(total, this.waterGoalMl(),
+      this.latestWaterRecordForDisplay());
     this.water = cardState.total;
     this.waterCardValueText = cardState.valueText;
     this.waterCardSubtitleText = cardState.subtitleText;
@@ -3459,33 +3704,17 @@ struct Index {
   }
 
   appendWaterDraft(value: string): void {
-    let nextDraft: string = this.waterDraft;
-    if (nextDraft === '0') {
-      nextDraft = '';
-    }
-    nextDraft += value;
-    if (nextDraft.length > 4) {
-      return;
-    }
-
-    let numericValue: number = Number(nextDraft);
-    if (Number.isNaN(numericValue) || numericValue > 3000) {
-      return;
-    }
-    this.waterDraft = nextDraft;
+    this.waterDraft = controllerAppendWaterDraft(this.waterDraft, value);
     this.waterInputError = '';
   }
 
   removeWaterDraftDigit(): void {
-    if (this.waterDraft.length === 0) {
-      return;
-    }
-    this.waterDraft = this.waterDraft.substring(0, this.waterDraft.length - 1);
+    this.waterDraft = controllerRemoveWaterDraftDigit(this.waterDraft);
     this.waterInputError = '';
   }
 
   clearWaterDraft(): void {
-    this.waterDraft = '';
+    this.waterDraft = controllerClearWaterDraft();
     this.waterInputError = '';
   }
 
@@ -3494,27 +3723,29 @@ struct Index {
   }
 
   saveWaterIntake(): void {
-    let amount: number = Number(this.waterDraft);
-    if (Number.isNaN(amount) || amount <= 0) {
-      this.waterInputError = '\u8bf7\u8f93\u5165\u6709\u6548\u7684\u6beb\u5347\u6570';
+    this.ensureDailyHealthStateCurrent();
+    let result = controllerSaveWaterIntake(
+      this.waterDraft,
+      this.selectedDrinkName(),
+      this.waterSheetTime,
+      this.currentHealthDayKey(),
+      this.water,
+      this.waterRecords,
+      this.waterGoalMl()
+    );
+    if (result.error.length > 0) {
+      this.waterInputError = result.error;
       return;
     }
 
-    this.ensureDailyHealthStateCurrent();
-    let previousWater: number = this.water;
-    let nextRecord: WaterRecordItem = {
-      id: Date.now(),
-      amount: amount,
-      drinkName: this.selectedDrinkName(),
-      time: this.waterSheetTime,
-      dayKey: this.currentHealthDayKey()
-    };
-    this.waterRecords = [nextRecord, ...this.waterRecords];
-    this.water = Math.max(0, this.water + amount);
-    if (previousWater < this.waterGoalMl() && this.water >= this.waterGoalMl()) {
-      this.awardPoints(10);
+    this.waterRecords = result.records;
+    this.water = result.water;
+    if (result.awardedPoints > 0) {
+      this.awardPoints(result.awardedPoints);
     }
-    this.syncWaterIntake();
+    this.waterCardValueText = result.cardState.valueText;
+    this.waterCardSubtitleText = result.cardState.subtitleText;
+    this.waterCardActionText = result.cardState.buttonText;
     this.refreshRecordModuleKeepingScroll();
     this.isWaterSheetOpen = false;
     this.waterInputError = '';
@@ -3983,7 +4214,7 @@ struct Index {
         .fontWeight(FontWeight.Bold)
         .fontColor(mealTint(this.activeMealType))
 
-      Text(item.source)
+      Text(this.favoriteFoodMetaText(item))
         .fontSize(11)
         .fontColor('#94A3B8')
 
@@ -4706,6 +4937,9 @@ struct Index {
             })
 
             this.profileSectionTitle('\u63d0\u9192\u4e0e\u540c\u6b65', '\u8fd9\u4e9b\u504f\u597d\u4f1a\u5f71\u54cd\u4e2a\u4eba\u9875\u548c\u8bb0\u5f55\u4f53\u9a8c')
+            if (!this.isSystemNotificationEnabled) {
+              this.systemNotificationWarningCard()
+            }
             this.profileToggleRow('\u6bcf\u65e5\u6253\u5361\u63d0\u9192', '\u5728\u665a\u4e0a\u63d0\u9192\u4f60\u56de\u770b\u4eca\u65e5\u8bb0\u5f55', 'notification')
             this.profileToggleRow('AI \u65e5\u62a5\u6458\u8981', '\u5728 AI \u5bf9\u8bdd\u9875\u7ed9\u4f60\u4e00\u53e5\u8f7b\u91cf\u603b\u7ed3', 'aiDigest')
             this.profileToggleRow('\u6b65\u6570\u81ea\u52a8\u540c\u6b65', '\u8fdb\u5165 App \u65f6\u81ea\u52a8\u540c\u6b65\u5f53\u65e5\u6b65\u6570', 'stepSync')
@@ -4730,6 +4964,10 @@ struct Index {
             this.profileInsightCard('\u4f53\u91cd\u8d8b\u52bf', this.weightTrendSummary(), '#F8FAFC')
             this.profileInsightCard('\u672c\u5468\u8fdb\u5c55', this.weeklyProgressSummary(), '#F8FAFC')
             this.profileInsightCard('\u7ed9\u4f60\u7684\u5efa\u8bae', this.weeklySuggestionSummary(), '#F8FAFC')
+            this.profileInsightCard('\u6700\u8fd1\u4e00\u6b21\u5468\u62a5', this.latestWeeklyReportSummary(), '#F8FAFC')
+            if (this.weeklyReports.length > 1) {
+              this.profileInsightCard('\u8fd1\u671f\u5468\u62a5\u5386\u53f2', this.weeklyReportHistorySummary(), '#F8FAFC')
+            }
           }
 
           if (this.activeProfilePanel === 'benefits') {
@@ -4751,7 +4989,7 @@ struct Index {
             this.profileBenefitCard('\u996e\u6c34\u63d0\u9192', '\u996e\u6c34\u504f\u5c11\u65f6\u4f1a\u5728\u8bb0\u5f55\u9875\u7ed9\u51fa\u63d0\u9192', '#E9F9FF', '#32C5F4')
             this.profileBenefitCard('AI \u5065\u5eb7\u95ee\u7b54', '\u6839\u636e\u5df2\u8bb0\u5f55\u6570\u636e\u7ed9\u51fa\u66f4\u5177\u4f53\u7684\u5efa\u8bae', '#ECFBF5', '#36C79A')
             this.profileBenefitCard('\u76ee\u6807\u8ddf\u8e2a', '\u4f53\u91cd\u53d8\u5316\u540e\u81ea\u52a8\u5237\u65b0\u5f53\u524d\u76ee\u6807\u8ddd\u79bb', '#FFF7EE', '#FF9D4D')
-            this.profileInsightCard('CSV \u5907\u4efd', this.dataExportSummary(), '#F8FAFC')
+            this.profileInsightCard(this.dataExportTitle, this.dataExportSummary(), '#F8FAFC')
           }
 
           if (this.activeProfilePanel === 'goal') {
@@ -4838,9 +5076,15 @@ struct Index {
       }
 
       if (this.activeProfilePanel === 'benefits') {
-        this.profilePanelActionBar('\u751f\u6210 CSV \u5907\u4efd', () => {
-          this.exportHealthData();
-        })
+        Column({ space: 10 }) {
+          this.profilePanelActionBar('\u751f\u6210 CSV \u5907\u4efd', () => {
+            this.exportHealthData();
+          })
+          this.profilePanelActionBar('\u9884\u89c8 JSON \u5907\u4efd', () => {
+            this.exportHealthDataBackupJson();
+          })
+        }
+        .width('100%')
       }
     }
     .width('100%')
@@ -5019,15 +5263,16 @@ struct Index {
   }
 
   toggleProfilePreference(toggleKey: string): void {
-    if (toggleKey === 'notification') {
-      this.profileNotificationEnabled = !this.profileNotificationEnabled;
-    } else if (toggleKey === 'aiDigest') {
-      this.profileAiDigestEnabled = !this.profileAiDigestEnabled;
-    } else if (toggleKey === 'stepSync') {
-      this.profileStepSyncEnabled = !this.profileStepSyncEnabled;
-    } else if (toggleKey === 'waterReminder') {
-      this.profileWaterReminderEnabled = !this.profileWaterReminderEnabled;
-    }
+    let nextState: ProfilePreferenceState = controllerToggleProfilePreference(toggleKey, {
+      notification: this.profileNotificationEnabled,
+      aiDigest: this.profileAiDigestEnabled,
+      stepSync: this.profileStepSyncEnabled,
+      waterReminder: this.profileWaterReminderEnabled
+    });
+    this.profileNotificationEnabled = nextState.notification;
+    this.profileAiDigestEnabled = nextState.aiDigest;
+    this.profileStepSyncEnabled = nextState.stepSync;
+    this.profileWaterReminderEnabled = nextState.waterReminder;
     this.profileActionMessage = '';
     this.queuePersistAppState();
   }
@@ -5049,6 +5294,39 @@ struct Index {
     .width('100%')
     .padding(16)
     .backgroundColor(bgColor)
+    .borderRadius(18)
+    .alignItems(HorizontalAlign.Start)
+  }
+
+  @Builder
+  systemNotificationWarningCard() {
+    Column({ space: 12 }) {
+      Text('系统通知当前未开启')
+        .fontSize(14)
+        .fontWeight(FontWeight.Bold)
+        .fontColor('#0F172A')
+
+      Text('应用内提醒开关已打开，但鸿蒙系统通知仍关闭，晚间复盘和饮水提醒暂时不会真正送达。')
+        .fontSize(12)
+        .lineHeight(18)
+        .fontColor('#64748B')
+        .width('100%')
+
+      Button('打开系统通知')
+        .fontSize(13)
+        .fontWeight(FontWeight.Bold)
+        .fontColor('#FFFFFF')
+        .height(38)
+        .backgroundColor('#36C79A')
+        .borderRadius(16)
+        .padding({ left: 16, right: 16 })
+        .onClick(() => {
+          void this.openSystemNotificationSettings();
+        })
+    }
+    .width('100%')
+    .padding(16)
+    .backgroundColor('#FFF7EE')
     .borderRadius(18)
     .alignItems(HorizontalAlign.Start)
   }
@@ -5098,8 +5376,9 @@ struct Index {
       .backgroundColor('#F8FAFC')
       .borderRadius(16)
       .onClick(() => {
-        this.feedbackDraft = message;
-        this.profileActionMessage = '\u5df2\u586b\u5145\u5feb\u6377\u53cd\u9988\uff0c\u53ef\u4ee5\u76f4\u63a5\u53d1\u9001';
+        let state: ProfileFeedbackShortcutState = controllerBuildProfileFeedbackShortcutState(message);
+        this.feedbackDraft = state.feedbackDraft;
+        this.profileActionMessage = state.profileActionMessage;
       })
   }
 
@@ -5205,7 +5484,7 @@ struct Index {
   }
 
   isWeightDraftValid(value: string): boolean {
-    return /^\d*\.?\d{0,2}$/.test(value);
+    return controllerIsWeightDraftValid(value);
   }
 
   switchWeightUnit(unit: 'kg' | 'jin'): void {
@@ -5213,40 +5492,35 @@ struct Index {
       return;
     }
 
-    let currentWeightKg: number = this.weightDraftToKg();
+    let nextDraft = controllerSwitchWeightUnit(this.weightDraft, this.weightDraftUnit, unit, this.weight);
     this.weightDraftUnit = unit;
-    this.weightDraft = this.displayWeightDraft(currentWeightKg);
+    this.weightDraft = nextDraft.weightDraft;
     this.weightInputError = '';
   }
 
   adjustWeightDraft(deltaKg: number): void {
-    let nextWeightKg: number = this.clampWeightKg(this.weightDraftToKg() + deltaKg);
-    this.weightDraft = this.displayWeightDraft(nextWeightKg);
+    this.weightDraft = controllerAdjustWeightDraft(this.weightDraft, this.weightDraftUnit, this.weight, deltaKg);
     this.weightInputError = '';
   }
 
   weightDraftDisplayValue(): number {
-    let parsed: number = Number(this.weightDraft);
-    if (Number.isNaN(parsed) || parsed <= 0) {
-      return this.weightDraftUnit === 'jin' ? this.weight * 2 : this.weight;
-    }
-    return parsed;
+    return controllerWeightDraftDisplayValue(this.weightDraft, this.weightDraftUnit, this.weight);
   }
 
   weightDisplayMin(): number {
-    return this.weightDraftUnit === 'jin' ? 60 : 30;
+    return controllerWeightDisplayMin(this.weightDraftUnit);
   }
 
   weightDisplayMax(): number {
-    return this.weightDraftUnit === 'jin' ? 300 : 150;
+    return controllerWeightDisplayMax(this.weightDraftUnit);
   }
 
   weightDisplayStep(): number {
-    return this.weightDraftUnit === 'jin' ? 0.2 : 0.1;
+    return controllerWeightDisplayStep(this.weightDraftUnit);
   }
 
   updateWeightDraftFromDisplay(value: number): void {
-    this.weightDraft = value.toFixed(2);
+    this.weightDraft = controllerUpdateWeightDraftFromDisplay(value);
     this.weightInputError = '';
   }
 
@@ -5291,33 +5565,23 @@ struct Index {
     return '';
   }
 
-  displayWeightDraft(weightKg: number): string {
-    return formatWeightDraft(weightKg, this.weightDraftUnit);
-  }
-
-  weightDraftToKg(): number {
-    return parseWeightDraftToKg(this.weightDraft, this.weightDraftUnit, this.weight);
-  }
-
-  clampWeightKg(weightKg: number): number {
-    return clampPlanWeightKg(weightKg);
-  }
-
   saveWeightInput(): void {
-    let parsed: number = Number(this.weightDraft);
-    if (Number.isNaN(parsed) || parsed <= 0) {
-      this.weightInputError = '\u8bf7\u8f93\u5165\u6709\u6548\u7684\u4f53\u91cd\u6570\u503c';
+    let nextTime: string = this.currentClock();
+    let result = controllerSaveWeightInput(this.weightDraft, this.weightDraftUnit, this.weight, nextTime,
+      this.currentDayKey(), this.weightRecords, this.currentWeekDayKeys());
+    if (result.error.length > 0) {
+      this.weightInputError = result.error;
       return;
     }
 
-    let nextWeight: number = this.clampWeightKg(this.weightDraftToKg());
-    this.weight = nextWeight;
-    this.onboardingCurrentWeight = nextWeight.toFixed(1);
-    this.weightUpdateTime = this.currentClock();
+    this.weight = result.weight;
+    this.onboardingCurrentWeight = result.onboardingCurrentWeight;
+    this.weightUpdateTime = result.weightUpdateTime;
+    this.weightInputTime = result.weightUpdateTime;
     this.weightInputError = '';
     this.isWeightInputOpen = false;
-    this.upsertWeightRecord(nextWeight, this.weightUpdateTime);
-    this.recalculateWeightMetrics();
+    this.weightRecords = result.weightRecords;
+    this.weekLoss = result.weekLoss;
     this.awardPoints(4);
     this.drawWeightArc();
     this.refreshRecordModuleKeepingScroll();
@@ -5398,53 +5662,64 @@ struct Index {
   }
 
   sendSuggestedQuestion(label: string): void {
-    let content: string = label.trim();
-    if (content.length === 0) {
+    let state = sendSuggestedQuestionState({
+      label: label,
+      chatInput: this.chatInput,
+      isRequesting: this.isRequesting
+    });
+    if (state.content.length === 0) {
       return;
     }
-    if (content === WEEKLY_REPORT_LABEL) {
+    if (state.content === WEEKLY_REPORT_LABEL) {
       this.openWeeklyReportInAi();
       return;
     }
-    if (this.isRequesting) {
-      this.chatInput = content;
+    this.chatInput = state.chatInput;
+    if (!state.shouldSubmit) {
       return;
     }
-    this.chatInput = '';
-    this.submitQuestion(content);
+    this.submitQuestion(state.content);
   }
 
   sendCurrentMessage(): void {
-    let content: string = this.chatInput.trim();
-    if (content.length === 0 || this.isRequesting) {
+    let state = sendCurrentMessageState({
+      chatInput: this.chatInput,
+      isRequesting: this.isRequesting
+    });
+    if (!state.shouldSubmit) {
       return;
     }
-    this.chatInput = '';
-    this.submitQuestion(content);
+    this.chatInput = state.chatInput;
+    this.submitQuestion(state.content);
   }
 
   clearAiConversation(): void {
-    this.chatInput = '';
-    this.askInput = '';
-    let defaultMessages: ChatMessage[] = createDefaultMessages();
-    defaultMessages[0].id = Date.now();
-    this.messages = defaultMessages;
+    let state = clearAiConversationState(createDefaultMessages(), this.chatInput, this.askInput, Date.now());
+    this.chatInput = state.chatInput;
+    this.askInput = state.askInput;
+    this.messages = state.messages;
     this.queuePersistAppState();
   }
 
   submitQuestion(content: string): void {
     let requestId: number = Date.now();
-    let pendingQuestion: PendingAiQuestion = createPendingAiQuestion(this.messages, content, requestId);
+    let pendingQuestion = createPendingQuestionFlowState(this.messages, content, requestId);
     this.messages = pendingQuestion.messages;
     this.isRequesting = true;
     this.queuePersistAppState();
 
     deepSeekService.chat(this.buildDeepSeekMessages([...pendingQuestion.stableMessages, pendingQuestion.userMessage]))
       .then((reply: string) => {
-        this.replaceThinkingMessageById(pendingQuestion.thinkingMessage.id, reply, false);
+        let writeback = buildAiConversationReplyWriteback(this.messages, pendingQuestion.thinkingMessage.id, reply,
+          Date.now() + 1);
+        this.messages = writeback.messages;
+        this.queuePersistAppState();
       })
       .catch((error: Error) => {
-        this.replaceThinkingMessageById(pendingQuestion.thinkingMessage.id, `\u8fde\u63a5 DeepSeek \u5931\u8d25\uff1a${error.message}\u3002`, true);
+        let writeback = buildAiConversationErrorWriteback(this.messages, pendingQuestion.thinkingMessage.id,
+          `\u8fde\u63a5 DeepSeek \u5931\u8d25\uff1a${error.message}\u3002`, Date.now() + 2);
+        this.messages = writeback.messages;
+        this.queuePersistAppState();
       })
       .finally(() => {
         this.isRequesting = false;
@@ -5511,7 +5786,9 @@ struct Index {
       let shouldResetLocalData: boolean = !this.canReuseLocalStateForUser(email);
       this.authToken = response.token;
       this.applyAuthUser(response.user);
+      await this.saveAuthTokenToSecureStore(response.token);
       if (!this.needsOnboarding && shouldResetLocalData) {
+        this.resetHealthStateForDifferentAccount();
         this.applyUserMetrics(response.user);
       }
       this.currentTab = 0;
@@ -5569,6 +5846,7 @@ struct Index {
       if (response.user) {
         this.applyAuthUser(response.user);
       }
+      this.resetHealthStateForDifferentAccount();
       this.loginEmail = email;
       this.loginPassword = password;
       this.profilePassword = '';
@@ -5635,6 +5913,7 @@ struct Index {
   logout(): void {
     this.closeProfilePanel();
     this.authToken = '';
+    void this.clearAuthTokenFromSecureStore();
     this.authProvider = 'local';
     this.needsOnboarding = false;
     this.isOnboardingSubmitting = false;
@@ -5718,7 +5997,9 @@ struct Index {
     this.exerciseDurationDraft = '';
     this.askInput = '';
     this.chatInput = '';
-    this.messages = createDefaultMessages();
+    let resetState: DifferentAccountResetState = buildDifferentAccountResetState(createDefaultMessages());
+    this.messages = resetState.messages;
+    this.weeklyReports = resetState.weeklyReports;
     this.syncWaterIntake();
     this.recalculateWeightMetrics();
     this.drawWeightArc();
@@ -5726,14 +6007,50 @@ struct Index {
     this.queuePersistAppState();
   }
 
+  resetHealthStateForDifferentAccount(): void {
+    let resetState: DifferentAccountResetState = buildDifferentAccountResetState(createDefaultMessages());
+    let collectionReset = buildAccountStateReset(resetState.messages);
+    this.calories = 0;
+    this.breakfastCalories = 0;
+    this.lunchCalories = 0;
+    this.dinnerCalories = 0;
+    this.snackCalories = 0;
+    this.water = 0;
+    this.waterRecords = collectionReset.waterRecords;
+    this.steps = 0;
+    this.exerciseCaloriesBurned = 0;
+    this.checkedToday = false;
+    this.totalCheckIns = 0;
+    this.streakDays = 0;
+    this.mealRecords = collectionReset.mealRecords;
+    this.exerciseRecords = collectionReset.exerciseRecords;
+    this.foodFavorites = collectionReset.foodFavorites;
+    this.scannedImageUri = '';
+    this.lastScannedFood = '';
+    this.lastScannedCalories = 0;
+    this.lastScannedSummary = '';
+    this.lastScannedAssignedMeal = '';
+    this.scannedCaloriesTotal = 0;
+    this.activeMealType = 'breakfast';
+    this.activeExerciseCategory = '\u70ed\u95e8';
+    this.selectedExerciseId = -1;
+    this.exerciseDurationDraft = '';
+    this.askInput = '';
+    this.chatInput = '';
+    this.messages = collectionReset.messages;
+    this.weeklyReports = collectionReset.weeklyReports;
+  }
+
   canReuseLocalStateForUser(email: string): boolean {
-    return this.profileEmail === email && (
-      this.weightRecords.length > 0
-      || this.mealRecords.length > 0
-      || this.exerciseRecords.length > 0
-      || this.messagesForModel(this.messages).length > 1
-      || this.totalCheckIns > 0
-    );
+    let context: AccountStateReuseContext = {
+      profileEmail: this.profileEmail,
+      weightRecordsLength: this.weightRecords.length,
+      mealRecordsLength: this.mealRecords.length,
+      exerciseRecordsLength: this.exerciseRecords.length,
+      messagesLength: this.messagesForModel(this.messages).length,
+      totalCheckIns: this.totalCheckIns
+    };
+    return controllerCanReuseLocalStateForUser(context, email);
   }
 
   isDemoCredential(email: string, password: string): boolean {
@@ -5768,6 +6085,7 @@ struct Index {
       weeklyTargetKg: 0.3
     };
     this.authToken = 'offline-demo-token';
+    void this.clearAuthTokenFromSecureStore();
     this.applyAuthUser(offlineDemoUser);
     this.currentTab = 0;
     this.tabsController.changeIndex(0);
@@ -5780,53 +6098,56 @@ struct Index {
   }
 
   openProfilePanel(panel: ProfilePanelType): void {
-    this.activeProfilePanel = panel;
-    this.profileActionMessage = '';
-    this.profileNameDraft = this.profileName;
-    this.profileGoalDraft = this.goalDisplayText();
-    this.profileSignatureDraft = this.profileSignature;
-    this.profileWeeklyTargetDraft = this.weeklyGoalValueText();
-    this.profileReminderTimeDraft = '21:00';
-    this.securityCurrentPasswordDraft = '';
-    this.securityNextPasswordDraft = '';
-    this.securityConfirmPasswordDraft = '';
-    if (panel === 'settings') {
-      this.profilePanelTitle = '\u8bbe\u7f6e';
-      return;
-    }
+    let state: ProfileDraftState = controllerBuildProfilePanelState(panel, this.profileName, this.goalDisplayText(),
+      this.profileSignature, this.weeklyGoalValueText());
+    this.activeProfilePanel = state.panel;
+    this.profilePanelTitle = state.panelTitle;
+    this.profileActionMessage = state.profileActionMessage;
+    this.profileNameDraft = state.profileNameDraft;
+    this.profileGoalDraft = state.profileGoalDraft;
+    this.profileSignatureDraft = state.profileSignatureDraft;
+    this.profileWeeklyTargetDraft = state.profileWeeklyTargetDraft;
+    this.profileReminderTimeDraft = state.profileReminderTimeDraft;
+    this.securityCurrentPasswordDraft = state.securityCurrentPasswordDraft;
+    this.securityNextPasswordDraft = state.securityNextPasswordDraft;
+    this.securityConfirmPasswordDraft = state.securityConfirmPasswordDraft;
     if (panel === 'weekly') {
-      this.profilePanelTitle = '\u5468\u62a5\u5206\u6790';
       this.drawWeeklyWeightChart();
+    }
+  }
+
+  async saveAuthTokenToSecureStore(token: string): Promise<void> {
+    let context: common.Context | undefined = this.getHostContext();
+    if (context === undefined) {
       return;
     }
-    if (panel === 'goal') {
-      this.profilePanelTitle = '\u6211\u7684\u76ee\u6807';
+    await secureTokenStore.save(context, token);
+  }
+
+  async clearAuthTokenFromSecureStore(): Promise<void> {
+    let context: common.Context | undefined = this.getHostContext();
+    if (context === undefined) {
       return;
     }
-    if (panel === 'security') {
-      this.profilePanelTitle = '\u8d26\u53f7\u5b89\u5168';
-      return;
-    }
-    if (panel === 'benefits') {
-      this.profilePanelTitle = '\u4f1a\u5458\u6743\u76ca';
-      return;
-    }
-    this.profilePanelTitle = '\u5e2e\u52a9\u4e0e\u53cd\u9988';
+    await secureTokenStore.clear(context);
   }
 
   closeProfilePanel(): void {
-    this.activeProfilePanel = 'none';
-    this.profilePanelTitle = '';
-    this.profileActionMessage = '';
+    let state: ProfileCloseState = controllerBuildProfilePanelCloseState();
+    this.activeProfilePanel = state.panel;
+    this.profilePanelTitle = state.panelTitle;
+    this.profileActionMessage = state.profileActionMessage;
   }
 
   async saveProfileSettings(): Promise<void> {
-    let name: string = this.profileNameDraft.trim();
-    let signature: string = this.profileSignatureDraft.trim();
-    if (name.length === 0 || signature.length === 0) {
-      this.profileActionMessage = '\u6635\u79f0\u548c\u4e2a\u6027\u7b7e\u540d\u90fd\u9700\u8981\u586b\u5199';
+    let validation: ProfileValidationResult = controllerValidateProfileSettings(this.profileNameDraft,
+      this.profileSignatureDraft);
+    if (!validation.ok) {
+      this.profileActionMessage = validation.message;
       return;
     }
+    let name: string = this.profileNameDraft.trim();
+    let signature: string = this.profileSignatureDraft.trim();
 
     try {
       const response = await authService.updateProfile(this.authToken, this.profileEmail, name, this.goalDisplayText(), signature);
@@ -5841,13 +6162,15 @@ struct Index {
   }
 
   async saveProfileGoal(): Promise<void> {
+    let validation: ProfileValidationResult = controllerValidateProfileGoal(this.profileGoalDraft,
+      this.profileWeeklyTargetDraft, this.profileReminderTimeDraft);
+    if (!validation.ok) {
+      this.profileActionMessage = validation.message;
+      return;
+    }
     let goalText: string = this.profileGoalDraft.trim();
     let weeklyTarget: string = this.profileWeeklyTargetDraft.trim();
     let reminderTime: string = this.profileReminderTimeDraft.trim();
-    if (goalText.length === 0 || weeklyTarget.length === 0 || reminderTime.length === 0) {
-      this.profileActionMessage = '\u8bf7\u628a\u76ee\u6807\u4fe1\u606f\u586b\u5199\u5b8c\u6574';
-      return;
-    }
 
     let signature: string = `\u672c\u5468\u76ee\u6807\uff1a\u6bcf\u5468\u7a33\u5b9a\u8fdb\u5c55 ${weeklyTarget}kg\uff0c${reminderTime} \u63d0\u9192\u56de\u770b`;
     try {
@@ -5863,17 +6186,14 @@ struct Index {
   }
 
   async saveProfilePassword(): Promise<void> {
+    let validation: ProfileValidationResult = controllerValidateProfilePassword(this.securityCurrentPasswordDraft,
+      this.securityNextPasswordDraft, this.securityConfirmPasswordDraft);
+    if (!validation.ok) {
+      this.profileActionMessage = validation.message;
+      return;
+    }
     let currentPassword: string = this.securityCurrentPasswordDraft.trim();
     let nextPassword: string = this.securityNextPasswordDraft.trim();
-    let confirmPassword: string = this.securityConfirmPasswordDraft.trim();
-    if (currentPassword.length === 0 || nextPassword.length === 0 || confirmPassword.length === 0) {
-      this.profileActionMessage = '\u8bf7\u628a\u5bc6\u7801\u4fe1\u606f\u586b\u5199\u5b8c\u6574';
-      return;
-    }
-    if (nextPassword !== confirmPassword) {
-      this.profileActionMessage = '\u4e24\u6b21\u8f93\u5165\u7684\u65b0\u5bc6\u7801\u4e0d\u4e00\u81f4';
-      return;
-    }
 
     try {
       const response = await authService.changePassword(this.authToken, this.profileEmail, currentPassword, nextPassword);
@@ -5891,12 +6211,9 @@ struct Index {
 
   sendProfileFeedback(): void {
     let content: string = this.feedbackDraft.trim();
-    if (content.length === 0) {
-      this.profileActionMessage = '\u8bf7\u5148\u5199\u4e0b\u4f60\u7684\u95ee\u9898\u6216\u5efa\u8bae';
-      return;
-    }
-    if (this.isRequesting) {
-      this.profileActionMessage = '\u5f53\u524d AI \u8fd8\u5728\u56de\u590d\u4e0a\u4e00\u6761\u6d88\u606f\uff0c\u7a0d\u7b49\u4e00\u4e0b\u518d\u53d1\u9001';
+    let actionState: ProfileFeedbackActionState = controllerBuildProfileFeedbackActionState(content, this.isRequesting);
+    if (!actionState.ok) {
+      this.profileActionMessage = actionState.message;
       return;
     }
     this.feedbackDraft = '';
@@ -5908,14 +6225,54 @@ struct Index {
   }
 
   openWeeklyReportInAi(): void {
-    if (this.isRequesting) {
-      this.profileActionMessage = '\u5f53\u524d AI \u8fd8\u5728\u56de\u590d\u4e0a\u4e00\u6761\u6d88\u606f\uff0c\u7a0d\u7b49\u4e00\u4e0b\u518d\u89e3\u8bfb\u5468\u62a5';
+    let actionState: ProfileFeedbackActionState = controllerBuildWeeklyReportActionState(this.isRequesting);
+    if (!actionState.ok) {
+      this.profileActionMessage = actionState.message;
       return;
     }
+    let plannerState: WeeklyPlannerState = this.weeklyPlannerState();
     this.closeProfilePanel();
     this.currentTab = 1;
     this.tabsController.changeIndex(1);
-    this.submitQuestion(buildWeeklyReportPrompt(this.healthPromptContext()));
+    this.isRequesting = true;
+    deepSeekService.weeklyReport({
+      authToken: this.authToken,
+      startDate: '',
+      endDate: '',
+      summary: plannerState.summary,
+      confidenceScore: plannerState.confidenceScore,
+      confidenceLabel: plannerState.confidenceLabel,
+      targetWeeklyChangeKg: plannerState.targetWeeklyChangeKg,
+      reminderTime: plannerState.reminderTime
+    }).then((reply: string) => {
+      let writeback = buildWeeklyReportFlowWriteback({
+        history: this.weeklyReports,
+        messages: this.messagesForModel(this.messages),
+        state: plannerState,
+        reply: reply,
+        createdAt: this.currentClock(),
+        reportId: Date.now(),
+        assistantMessageId: Date.now()
+      });
+      this.weeklyReports = writeback.weeklyReports;
+      this.messages = writeback.messages;
+      this.queuePersistAppState();
+    }).catch((error: Error) => {
+      let writeback = buildWeeklyReportFlowWriteback({
+        history: this.weeklyReports,
+        messages: this.messagesForModel(this.messages),
+        state: plannerState,
+        reply: '',
+        createdAt: this.currentClock(),
+        reportId: Date.now(),
+        assistantMessageId: Date.now(),
+        errorMessage: error.message
+      });
+      this.messages = writeback.messages;
+      this.queuePersistAppState();
+    }).finally(() => {
+      this.isRequesting = false;
+    });
   }
 
   refreshBenefitStatus(): void {
@@ -5933,6 +6290,24 @@ struct Index {
       this.profileStepSyncEnabled, this.profileWaterReminderEnabled);
   }
 
+  latestWeeklyReportSummary(): string {
+    if (this.weeklyReports.length === 0) {
+      return '\u8fd8\u6ca1\u6709\u751f\u6210\u8fc7 AI \u5468\u62a5\uff0c\u53ef\u4ee5\u5148\u5728\u8fd9\u91cc\u751f\u6210\u4e00\u6b21\u3002';
+    }
+    let latest: WeeklyReportRecord = this.weeklyReports[0];
+    return `${latest.createdAt}\n${latest.reply}`;
+  }
+
+  weeklyReportHistorySummary(): string {
+    let lines: string[] = [];
+    let maxCount: number = Math.min(3, this.weeklyReports.length);
+    for (let index = 0; index < maxCount; index++) {
+      let item: WeeklyReportRecord = this.weeklyReports[index];
+      lines.push(`${item.createdAt} · ${item.confidenceLabel} · ${item.summary}`);
+    }
+    return lines.join('\n');
+  }
+
   createWeightRecord(value: number, time: string, dayKey: string): WeightRecordItem {
     return {
       id: Date.now(),
@@ -5940,12 +6315,6 @@ struct Index {
       time: time,
       dayKey: dayKey
     };
-  }
-
-  upsertWeightRecord(value: number, time: string): void {
-    let dayKey: string = this.currentDayKey();
-    this.weightRecords = upsertWeightRecordKeepingBaseline(this.weightRecords,
-      this.createWeightRecord(value, time, dayKey));
   }
 
   weekStartWeight(): number {
@@ -5960,8 +6329,7 @@ struct Index {
   }
 
   recalculateWeightMetrics(): void {
-    let nextWeekLoss: number = calculateWeekLoss(this.weightRecords, this.weight, this.currentWeekDayKeys());
-    this.weekLoss = nextWeekLoss !== 0 ? nextWeekLoss : Number((this.weekStartWeight() - this.weight).toFixed(2));
+    this.weekLoss = controllerRecalculateWeekLoss(this.weightRecords, this.weight, this.currentWeekDayKeys());
   }
 
   weeklyWeightSeries(): WeeklyWeightPoint[] {
@@ -6110,40 +6478,30 @@ struct Index {
   }
 
   handleProfileMenu(item: ProfileMenuItem): void {
-    if (item.id === 1) {
-      this.openProfilePanel('weekly');
-      return;
-    }
-    if (item.id === 2) {
-      this.openProfilePanel('goal');
-      return;
-    }
-    if (item.id === 3) {
-      this.openProfilePanel('security');
-      return;
-    }
-    this.openProfilePanel('feedback');
+    let target: ProfileMenuTarget = controllerBuildProfileMenuTarget(item.id);
+    this.openProfilePanel(target.panel);
   }
 
   handleProfileQuickTag(title: string): void {
     let action: ProfileQuickTagAction = resolveProfileQuickTagAction(title);
-    if (action === 'goal') {
-      this.openProfilePanel('goal');
+    let target: ProfileQuickTagTarget = controllerBuildProfileQuickTagTarget(action);
+    if (target.type === 'panel') {
+      this.openProfilePanel(target.panel);
       return;
     }
-    if (action === 'steps') {
+    if (target.type === 'steps') {
       this.currentTab = 0;
       this.tabsController.changeIndex(0);
       this.refreshDeviceSteps();
       return;
     }
-    if (action === 'meal') {
+    if (target.type === 'meal') {
       this.currentTab = 0;
       this.tabsController.changeIndex(0);
       this.openMealSheet('breakfast');
       return;
     }
-    if (action === 'exercise') {
+    if (target.type === 'exercise') {
       this.currentTab = 0;
       this.tabsController.changeIndex(0);
       this.openExerciseSheet();
@@ -6160,28 +6518,32 @@ struct Index {
 
   openExerciseSheet(): void {
     this.ensureDailyHealthStateCurrent();
-    this.activeExerciseCategory = '\u70ed\u95e8';
-    this.exerciseSearchKeyword = '';
-    this.selectedExerciseId = -1;
-    this.exerciseDurationDraft = '';
-    this.isExerciseHistoryOpen = false;
-    this.exerciseSheetTime = this.currentClock();
-    this.isExerciseSheetOpen = true;
+    let state: ExercisePanelState = controllerBuildExerciseSheetOpenedState(this.currentClock());
+    this.activeExerciseCategory = state.activeExerciseCategory;
+    this.exerciseSearchKeyword = state.exerciseSearchKeyword;
+    this.selectedExerciseId = state.selectedExerciseId;
+    this.exerciseDurationDraft = state.exerciseDurationDraft;
+    this.isExerciseHistoryOpen = state.isExerciseHistoryOpen;
+    this.exerciseSheetTime = state.exerciseSheetTime;
+    this.isExerciseSheetOpen = state.isExerciseSheetOpen;
   }
 
   closeExerciseSheet(): void {
-    this.selectedExerciseId = -1;
-    this.exerciseDurationDraft = '';
-    this.isExerciseHistoryOpen = false;
-    this.isExerciseSheetOpen = false;
+    let state: ExercisePanelState = controllerBuildExerciseSheetClosedState();
+    this.selectedExerciseId = state.selectedExerciseId;
+    this.exerciseDurationDraft = state.exerciseDurationDraft;
+    this.isExerciseHistoryOpen = state.isExerciseHistoryOpen;
+    this.isExerciseSheetOpen = state.isExerciseSheetOpen;
   }
 
   openExerciseHistory(): void {
-    this.isExerciseHistoryOpen = true;
+    let state: ExercisePanelState = controllerBuildExerciseHistoryState(true);
+    this.isExerciseHistoryOpen = state.isExerciseHistoryOpen;
   }
 
   closeExerciseHistory(): void {
-    this.isExerciseHistoryOpen = false;
+    let state: ExercisePanelState = controllerBuildExerciseHistoryState(false);
+    this.isExerciseHistoryOpen = state.isExerciseHistoryOpen;
   }
 
   currentExerciseOptions(): ExercisePresetItem[] {
@@ -6193,78 +6555,51 @@ struct Index {
   }
 
   selectedExerciseSummary(): string {
-    for (let index = 0; index < this.exercisePresets.length; index++) {
-      let item: ExercisePresetItem = this.exercisePresets[index];
-      if (item.id === this.selectedExerciseId) {
-        return `${item.name}  ${this.selectedExerciseDurationValue(item.duration)}\u5206\u949f  \u9884\u8ba1\u6d88\u8017 ${this.selectedExerciseCaloriesValue()} \u5343\u5361`;
-      }
-    }
-    return '';
+    let display: ExerciseSelectionDisplay = controllerBuildSelectedExerciseDisplay(this.exercisePresets,
+      this.selectedExerciseId, this.exerciseDurationDraft, this.exerciseRecords);
+    return display.summary;
   }
 
   selectedExerciseDurationValue(defaultDuration: number = 0): number {
+    let display: ExerciseSelectionDisplay = controllerBuildSelectedExerciseDisplay(this.exercisePresets,
+      this.selectedExerciseId, this.exerciseDurationDraft, this.exerciseRecords);
+    if (display.duration > 0) {
+      return display.duration;
+    }
     return exerciseDurationValue(this.exerciseDurationDraft, defaultDuration);
   }
 
   selectedExerciseCaloriesValue(): number {
-    return selectedExerciseCalories(this.exercisePresets, this.selectedExerciseId, this.exerciseDurationDraft);
+    let display: ExerciseSelectionDisplay = controllerBuildSelectedExerciseDisplay(this.exercisePresets,
+      this.selectedExerciseId, this.exerciseDurationDraft, this.exerciseRecords);
+    return display.calories;
   }
 
   saveExerciseSelection(): void {
     this.ensureDailyHealthStateCurrent();
-    if (this.selectedExerciseId < 0) {
+    let result: ExerciseSelectionResult = controllerSaveExerciseSelection(this.selectedExerciseId,
+      this.exerciseDurationDraft, this.exercisePresets, this.currentClock(), this.currentDayKey(), this.exerciseRecords);
+    if (!result.saved) {
       this.closeExerciseSheet();
       return;
     }
-
-    for (let index = 0; index < this.exercisePresets.length; index++) {
-      let item: ExercisePresetItem = this.exercisePresets[index];
-      if (item.id === this.selectedExerciseId) {
-        let duration: number = this.selectedExerciseDurationValue(item.duration);
-        let calories: number = exerciseCaloriesForDuration(item, duration);
-        let nextRecord: ExerciseRecordItem = {
-          id: Date.now(),
-          name: item.name,
-          calories: calories,
-          duration: duration,
-          category: item.category,
-          time: this.currentClock(),
-          dayKey: this.currentDayKey()
-        };
-        this.exerciseRecords = [nextRecord, ...this.exerciseRecords];
-        this.syncExerciseCaloriesBurned();
-        this.awardPoints(8);
-        this.closeExerciseSheet();
-        this.queuePersistAppState();
-        return;
-      }
-    }
-
+    this.exerciseRecords = result.records;
+    this.exerciseCaloriesBurned = result.todayCalories;
+    this.awardPoints(8);
     this.closeExerciseSheet();
+    this.queuePersistAppState();
   }
 
   removeExerciseRecord(recordId: number): void {
-    let nextRecords: ExerciseRecordItem[] = [];
-    for (let index = 0; index < this.exerciseRecords.length; index++) {
-      let item: ExerciseRecordItem = this.exerciseRecords[index];
-      if (item.id !== recordId) {
-        nextRecords.push(item);
-      }
-    }
-    this.exerciseRecords = nextRecords;
-    this.syncExerciseCaloriesBurned();
+    let result: ExerciseSelectionResult = controllerRemoveExerciseRecord(recordId, this.exerciseRecords,
+      this.currentDayKey());
+    this.exerciseRecords = result.records;
+    this.exerciseCaloriesBurned = result.todayCalories;
     this.queuePersistAppState();
   }
 
   syncExerciseCaloriesBurned(): void {
-    let total: number = 0;
-    let todayKey: string = this.currentDayKey();
-    for (let index = 0; index < this.exerciseRecords.length; index++) {
-      if (this.exerciseRecords[index].dayKey === todayKey) {
-        total += this.exerciseRecords[index].calories;
-      }
-    }
-    this.exerciseCaloriesBurned = total;
+    this.exerciseCaloriesBurned = controllerCurrentDayExerciseCalories(this.exerciseRecords, this.currentDayKey());
   }
 
   exerciseGoalDaysThisWeek(): number {
@@ -6293,37 +6628,36 @@ struct Index {
 
   openMealSheet(type: MealType): void {
     this.ensureDailyHealthStateCurrent();
-    this.activeMealType = type;
-    this.mealSheetTime = this.currentClock();
-    this.mealSearchKeyword = '';
-    this.mealSearchError = '';
+    let state: MealPanelState = controllerBuildMealSheetOpenedState(type, this.currentClock());
+    this.activeMealType = state.activeMealType;
+    this.mealSheetTime = state.mealSheetTime;
+    this.mealSearchKeyword = state.mealSearchKeyword;
+    this.mealSearchError = state.mealSearchError;
     this.mealSearchResults = [];
-    this.manualFoodNameDraft = '';
-    this.manualFoodCaloriesDraft = '';
-    this.manualFoodError = '';
+    this.manualFoodNameDraft = state.manualFoodNameDraft;
+    this.manualFoodCaloriesDraft = state.manualFoodCaloriesDraft;
+    this.manualFoodError = state.manualFoodError;
     this.closeFavoriteEditor();
-    this.isMealSheetOpen = true;
+    this.isMealSheetOpen = state.isMealSheetOpen;
   }
 
   openMealSheetByLabel(label: string): void {
-    if (label === '\u65e9\u9910') {
-      this.openMealSheet('breakfast');
-      return;
-    }
-    if (label === '\u5348\u9910') {
-      this.openMealSheet('lunch');
-      return;
-    }
-    if (label === '\u665a\u9910') {
-      this.openMealSheet('dinner');
-      return;
+    let mealType: MealType | '' = controllerMealTypeFromLabel(label);
+    if (mealType === 'breakfast' || mealType === 'lunch' || mealType === 'dinner') {
+      this.openMealSheet(mealType);
     }
   }
 
   closeMealSheet(): void {
     this.mealRecords = [...this.mealRecords];
     this.syncCalories(this.mealRecords);
-    this.isMealSheetOpen = false;
+    let state: MealPanelState = controllerBuildMealSheetClosedState();
+    this.isMealSheetOpen = state.isMealSheetOpen;
+    this.mealSearchKeyword = state.mealSearchKeyword;
+    this.mealSearchError = state.mealSearchError;
+    this.manualFoodNameDraft = state.manualFoodNameDraft;
+    this.manualFoodCaloriesDraft = state.manualFoodCaloriesDraft;
+    this.manualFoodError = state.manualFoodError;
     this.queuePersistAppState();
   }
 
@@ -6362,134 +6696,90 @@ struct Index {
     return buildFavoriteFoodRowKey(row);
   }
 
-  addFavoriteFood(name: string, calories: number, source: string): void {
-    let safeName: string = name.trim();
-    let safeCalories: number = Math.max(1, Math.round(calories));
-    if (safeName.length === 0 || safeCalories <= 0) {
+  favoriteFoodMetaText(item: FavoriteFoodItem): string {
+    let segments: string[] = [item.source];
+    if (item.defaultMealType !== undefined) {
+      segments.push(mealDisplayName(item.defaultMealType));
+    }
+    if (item.recentUseCount !== undefined && item.recentUseCount > 0) {
+      segments.push(`\u8fd1\u671f ${item.recentUseCount} \u6b21`);
+    }
+    return segments.join(' · ');
+  }
+
+  addFavoriteFood(name: string, calories: number, source: string, defaultMealType?: MealType, dayKey?: string): void {
+    let result: AddFavoriteFoodResult = controllerAddFavoriteFood(name, calories, source, this.currentClock(), this.foodFavorites,
+      defaultMealType, dayKey);
+    if (result.message.length === 0) {
       return;
     }
-
-    let nextFavorites: FavoriteFoodItem[] = [];
-    let didUpdate: boolean = false;
-    for (let index = 0; index < this.foodFavorites.length; index++) {
-      let item: FavoriteFoodItem = this.foodFavorites[index];
-      if (item.name.toLowerCase() === safeName.toLowerCase()) {
-        nextFavorites.push({
-          id: item.id,
-          name: safeName,
-          calories: safeCalories,
-          source: source,
-          lastUsedAt: this.currentClock()
-        });
-        didUpdate = true;
-      } else {
-        nextFavorites.push(item);
-      }
-    }
-    if (!didUpdate) {
-      nextFavorites.unshift({
-        id: Date.now(),
-        name: safeName,
-        calories: safeCalories,
-        source: source,
-        lastUsedAt: this.currentClock()
-      });
-    }
-    this.foodFavorites = nextFavorites.slice(0, 8);
-    this.mealSearchError = `\u5df2\u6536\u85cf ${safeName}`;
+    this.foodFavorites = result.favorites;
+    this.mealSearchError = result.message;
     this.queuePersistAppState();
   }
 
   addFavoriteFoodRecord(item: FavoriteFoodItem): void {
-    let nextRecord: MealRecordItem = {
-      id: Date.now(),
-      mealType: this.activeMealType,
-      name: item.name,
-      calories: item.calories,
-      time: this.currentClock(),
-      dayKey: this.currentDayKey()
-    };
-    this.addFavoriteFood(item.name, item.calories, item.source);
-    this.appendMealRecord(nextRecord);
+    let result: AddMealRecordResult = controllerAddFavoriteFoodRecord(item, this.activeMealType, this.currentClock(),
+      this.currentDayKey(), this.mealRecords, this.foodFavorites, this.scannedCaloriesTotal);
+    this.foodFavorites = result.favorites;
+    this.applyMealRecordResult(result, this.currentClock());
   }
 
   addManualFoodRecord(shouldFavorite: boolean): void {
-    let safeName: string = this.manualFoodNameDraft.trim();
-    let calories: number = Number(this.manualFoodCaloriesDraft.trim());
-    if (safeName.length === 0) {
-      this.manualFoodError = '\u8bf7\u5148\u8f93\u5165\u98df\u7269\u540d';
+    let recordTime: string = this.currentClock();
+    let result: AddManualFoodResult = controllerAddManualFoodRecord(this.manualFoodNameDraft, this.manualFoodCaloriesDraft,
+      shouldFavorite, this.activeMealType, recordTime, this.currentDayKey(), this.mealRecords, this.foodFavorites,
+      this.scannedCaloriesTotal);
+    this.manualFoodError = result.error;
+    if (result.records.length === this.mealRecords.length) {
       return;
     }
-    if (Number.isNaN(calories) || calories <= 0 || calories > 3000) {
-      this.manualFoodError = '\u70ed\u91cf\u8bf7\u8f93\u5165 1~3000 kcal';
-      return;
-    }
-
-    let roundedCalories: number = Math.round(calories);
-    let nextRecord: MealRecordItem = {
-      id: Date.now(),
-      mealType: this.activeMealType,
-      name: safeName,
-      calories: roundedCalories,
-      time: this.currentClock(),
-      dayKey: this.currentDayKey()
-    };
-    this.appendMealRecord(nextRecord);
-    if (shouldFavorite) {
-      this.addFavoriteFood(safeName, roundedCalories, '\u624b\u52a8');
-    }
+    this.foodFavorites = result.favorites;
+    this.applyMealRecordResult(result, recordTime);
     this.manualFoodNameDraft = '';
     this.manualFoodCaloriesDraft = '';
-    this.manualFoodError = shouldFavorite ? '\u5df2\u52a0\u5165\u672c\u9910\u5e76\u6536\u85cf' : '\u5df2\u52a0\u5165\u672c\u9910';
   }
 
   openFavoriteEditor(item: FavoriteFoodItem): void {
-    this.editingFavoriteId = item.id;
-    this.favoriteEditNameDraft = item.name;
-    this.favoriteEditCaloriesDraft = item.calories.toString();
-    this.favoriteEditMessage = '';
+    let state: FavoriteEditorState = controllerBuildFavoriteEditorState(item);
+    this.editingFavoriteId = state.editingFavoriteId;
+    this.favoriteEditNameDraft = state.favoriteEditNameDraft;
+    this.favoriteEditCaloriesDraft = state.favoriteEditCaloriesDraft;
+    this.favoriteEditMessage = state.favoriteEditMessage;
   }
 
   closeFavoriteEditor(): void {
-    this.editingFavoriteId = -1;
-    this.favoriteEditNameDraft = '';
-    this.favoriteEditCaloriesDraft = '';
-    this.favoriteEditMessage = '';
+    let state: FavoriteEditorState = controllerBuildFavoriteEditorClosedState();
+    this.editingFavoriteId = state.editingFavoriteId;
+    this.favoriteEditNameDraft = state.favoriteEditNameDraft;
+    this.favoriteEditCaloriesDraft = state.favoriteEditCaloriesDraft;
+    this.favoriteEditMessage = state.favoriteEditMessage;
   }
 
   saveFavoriteEdit(): void {
-    if (this.editingFavoriteId <= 0) {
-      this.favoriteEditMessage = '\u8bf7\u5148\u9009\u62e9\u8981\u7f16\u8f91\u7684\u6536\u85cf';
-      return;
+    let result: SaveFavoriteEditResult = controllerSaveFavoriteEdit(this.editingFavoriteId, this.favoriteEditNameDraft,
+      this.favoriteEditCaloriesDraft, this.currentClock(), this.foodFavorites);
+    this.foodFavorites = result.favorites;
+    if (result.message === '\u5df2\u66f4\u65b0 ' + this.favoriteEditNameDraft.trim()) {
+      let state: FavoriteEditorState = controllerBuildFavoriteEditorClosedState();
+      this.editingFavoriteId = state.editingFavoriteId;
+      this.favoriteEditNameDraft = state.favoriteEditNameDraft;
+      this.favoriteEditCaloriesDraft = state.favoriteEditCaloriesDraft;
     }
-    let safeName: string = this.favoriteEditNameDraft.trim();
-    let calories: number = Number(this.favoriteEditCaloriesDraft.trim());
-    if (safeName.length === 0) {
-      this.favoriteEditMessage = '\u8bf7\u8f93\u5165\u98df\u7269\u540d';
-      return;
-    }
-    if (Number.isNaN(calories) || calories <= 0 || calories > 3000) {
-      this.favoriteEditMessage = '\u70ed\u91cf\u8bf7\u8f93\u5165 1~3000 kcal';
-      return;
-    }
-
-    this.foodFavorites = updateFavoriteFood(this.foodFavorites, this.editingFavoriteId, safeName,
-      Math.round(calories), this.currentClock());
-    this.editingFavoriteId = -1;
-    this.favoriteEditNameDraft = '';
-    this.favoriteEditCaloriesDraft = '';
-    this.favoriteEditMessage = `\u5df2\u66f4\u65b0 ${safeName}`;
+    this.favoriteEditMessage = result.message;
     this.queuePersistAppState();
   }
 
   removeFavoriteFood(favoriteId: number): void {
-    this.foodFavorites = deleteFavoriteFood(this.foodFavorites, favoriteId);
+    let result: SaveFavoriteEditResult = controllerRemoveFavoriteFood(favoriteId, this.foodFavorites);
+    this.foodFavorites = result.favorites;
     if (this.editingFavoriteId === favoriteId) {
-      this.editingFavoriteId = -1;
-      this.favoriteEditNameDraft = '';
-      this.favoriteEditCaloriesDraft = '';
+      let state: FavoriteEditorState = controllerBuildFavoriteEditorClosedState();
+      this.editingFavoriteId = state.editingFavoriteId;
+      this.favoriteEditNameDraft = state.favoriteEditNameDraft;
+      this.favoriteEditCaloriesDraft = state.favoriteEditCaloriesDraft;
     }
-    this.favoriteEditMessage = '\u5df2\u5220\u9664\u6536\u85cf';
+    this.favoriteEditMessage = result.message;
     this.queuePersistAppState();
   }
 
@@ -6551,65 +6841,57 @@ struct Index {
   }
 
   adjustScannedCalories(delta: number): void {
-    if (this.lastScannedCalories <= 0) {
+    let result: AdjustScannedCaloriesResult = controllerAdjustScannedCalories(this.lastScannedCalories, delta);
+    if (result.summary.length === 0) {
       return;
     }
-    this.lastScannedCalories = Math.max(1, Math.min(2000, this.lastScannedCalories + delta));
-    this.lastScannedSummary = `\u5df2\u624b\u52a8\u6821\u6b63\u4e3a ${this.lastScannedCalories} \u5343\u5361`;
-    this.lastScannedAssignedMeal = '';
+    this.lastScannedCalories = result.calories;
+    this.lastScannedSummary = result.summary;
+    this.lastScannedAssignedMeal = result.assignmentMessage;
     this.queuePersistAppState();
   }
 
   assignScannedFoodToMeal(type: MealType): void {
     this.ensureDailyHealthStateCurrent();
-    if (this.lastScannedFood.length === 0 || this.lastScannedCalories <= 0) {
+    let result: AssignScannedFoodResult = controllerAssignScannedFoodToMeal(this.lastScannedFood,
+      this.lastScannedCalories, type, this.currentClock(), this.currentDayKey(), this.mealRecords,
+      this.scannedCaloriesTotal);
+    if (result.assignmentMessage.length === 0) {
       return;
     }
-
-    let nextRecord: MealRecordItem = {
-      id: Date.now(),
-      mealType: type,
-      name: this.lastScannedFood,
-      calories: this.lastScannedCalories,
-      time: this.currentClock(),
-      dayKey: this.currentDayKey()
-    };
-    this.appendMealRecord(nextRecord);
-    this.lastScannedAssignedMeal = `\u5df2\u6dfb\u52a0\u5230${mealLabel(type)}`;
+    this.applyMealRecordResult(result, this.currentClock());
+    this.lastScannedAssignedMeal = result.assignmentMessage;
     this.queuePersistAppState();
   }
 
   appendMealRecord(record: MealRecordItem): void {
     this.ensureDailyHealthStateCurrent();
-    let nextRecords: MealRecordItem[] = [record, ...this.mealRecords];
-    this.mealRecords = nextRecords;
-    this.applyMealCaloriesDelta(record.mealType, record.calories);
-    this.mealSheetTime = record.time;
-    this.awardPoints(3);
-    this.queuePersistAppState();
+    let result: AddMealRecordResult = controllerAppendMealRecord(record, this.mealRecords, this.currentDayKey(),
+      this.scannedCaloriesTotal);
+    this.applyMealRecordResult(result, record.time);
   }
 
   removeMealRecord(recordId: number): void {
-    let hasRemovedRecord: boolean = false;
-    let removedMealType: MealType = 'breakfast';
-    let removedCalories: number = 0;
-    let nextRecords: MealRecordItem[] = [];
-    for (let index = 0; index < this.mealRecords.length; index++) {
-      let item: MealRecordItem = this.mealRecords[index];
-      if (item.id !== recordId) {
-        nextRecords.push(item);
-      } else {
-        hasRemovedRecord = true;
-        removedMealType = item.mealType;
-        removedCalories = item.calories;
-      }
-    }
-    this.mealRecords = nextRecords;
-    if (hasRemovedRecord) {
-      this.applyMealCaloriesDelta(removedMealType, -removedCalories);
-    } else {
-      this.syncCalories(nextRecords);
-    }
+    let result: AddMealRecordResult = controllerRemoveMealRecord(recordId, this.mealRecords, this.currentDayKey(),
+      this.scannedCaloriesTotal);
+    this.mealRecords = result.records;
+    this.breakfastCalories = result.totals.breakfast;
+    this.lunchCalories = result.totals.lunch;
+    this.dinnerCalories = result.totals.dinner;
+    this.snackCalories = result.totals.snack;
+    this.calories = result.totals.total;
+    this.queuePersistAppState();
+  }
+
+  applyMealRecordResult(result: AddMealRecordResult, recordTime: string): void {
+    this.mealRecords = result.records;
+    this.breakfastCalories = result.totals.breakfast;
+    this.lunchCalories = result.totals.lunch;
+    this.dinnerCalories = result.totals.dinner;
+    this.snackCalories = result.totals.snack;
+    this.calories = result.totals.total;
+    this.mealSheetTime = recordTime;
+    this.awardPoints(3);
     this.queuePersistAppState();
   }
 

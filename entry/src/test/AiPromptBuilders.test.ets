@@ -38,6 +38,7 @@ function sampleContext(): HealthPromptContext {
     },
     reminders: [
       {
+        type: 'water',
         title: '\u996e\u6c34\u8fdb\u5ea6\u504f\u4f4e',
         message: '\u8fd8\u9700\u8865\u6c34',
         tint: '#32C5F4',

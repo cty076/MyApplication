@@ -8,6 +8,15 @@ export interface ChatMessage {
   isThinking?: boolean;
 }
 
+export interface WeeklyReportRecord {
+  id: number;
+  createdAt: string;
+  summary: string;
+  confidenceScore: number;
+  confidenceLabel: string;
+  reply: string;
+}
+
 export interface MealRecordItem {
   id: number;
   mealType: MealType;
@@ -48,6 +57,9 @@ export interface FavoriteFoodItem {
   calories: number;
   source: string;
   lastUsedAt: string;
+  defaultMealType?: MealType;
+  recentUseCount?: number;
+  lastUsedDayKey?: string;
 }
 
 export interface AppSessionState {
@@ -67,6 +79,14 @@ export interface AppSessionState {
   onboardingWeeklyTarget: string;
 }
 
+export interface AppProfileReminderSettings {
+  notificationEnabled: boolean;
+  aiDigestEnabled: boolean;
+  stepSyncEnabled: boolean;
+  waterReminderEnabled: boolean;
+  reminderTime: string;
+}
+
 export interface AppProfileState {
   profileName: string;
   profileEmail: string;
@@ -74,6 +94,7 @@ export interface AppProfileState {
   profilePoints: number;
   profileGoalText: string;
   profileSignature: string;
+  profileReminderSettings?: AppProfileReminderSettings;
   profileNotificationEnabled: boolean;
   profileAiDigestEnabled: boolean;
   profileStepSyncEnabled: boolean;
@@ -113,6 +134,7 @@ export interface AppHealthState {
   weightRecords: WeightRecordItem[];
   foodFavorites: FavoriteFoodItem[];
   messages: ChatMessage[];
+  weeklyReports?: WeeklyReportRecord[];
 }
 
 export interface AppPersistentState {
@@ -127,3 +149,5 @@ export interface AppRemoteState {
   profile: AppProfileState;
   health: AppHealthState;
 }
+
+export { AccountStateReset, AppPersistentStateLike, AppPersistentStateSegments, AccountStateReuseContext, buildAccountStateReset, buildPersistentStateFromExpandedState, canReuseLocalStateForUser, mergeRemoteStateKeepingProfile } from './AccountStateController';

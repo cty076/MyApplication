@@ -1,6 +1,13 @@
 import { http } from '@kit.NetworkKit';
 import { BACKEND_API_BASE_URL } from '../config/BackendConfig';
 
+interface UrlParts {
+  host: string;
+  pathPrefix: string;
+  protocol: string;
+  port: string;
+}
+
 class BackendApiService {
   async get(path: string): Promise<string> {
     return this.request(path, http.RequestMethod.GET, '', '');
@@ -31,6 +38,9 @@ class BackendApiService {
         return await this.requestOnce(urls[index], method, body, authToken);
       } catch (error) {
         let currentErrorMessage: string = this.errorMessage(error);
+        if (this.shouldStopRetrying(currentErrorMessage)) {
+          throw new Error(currentErrorMessage);
+        }
         if (lastErrorMessage.length === 0 || this.shouldReplaceError(lastErrorMessage, currentErrorMessage)) {
           lastErrorMessage = currentErrorMessage;
         }
@@ -51,6 +61,14 @@ class BackendApiService {
       return true;
     }
     return true;
+  }
+
+  private shouldStopRetrying(message: string): boolean {
+    return message.includes('\u8bf7\u5148\u767b\u5f55')
+      || message.includes('\u767b\u5f55\u72b6\u6001\u5df2\u5931\u6548')
+      || message.includes('401')
+      || message.includes('\u670d\u52a1\u7aef\u8fd4\u56de\u7a7a')
+      || message.includes('Server returned no AI');
   }
 
   private async requestOnce(url: string, method: http.RequestMethod, body: string, authToken: string): Promise<string> {
@@ -94,31 +112,24 @@ class BackendApiService {
   }
 
   private timeoutConfig(url: string): RequestTimeoutConfig {
-    if (url.includes('/ai/vision/food')) {
-      return {
-        connectTimeout: 12000,
-        readTimeout: 45000
-      };
-    }
-    if (url.includes('/ai/chat')) {
-      return {
-        connectTimeout: 10000,
-        readTimeout: 30000
-      };
-    }
-    return {
-      connectTimeout: 8000,
-      readTimeout: 12000
-    };
+    return requestTimeoutConfigForTest(url);
   }
 
   private buildCandidateUrls(path: string): Array<string> {
-    let urls: Array<string> = [`${BACKEND_API_BASE_URL}${path}`];
-    if (BACKEND_API_BASE_URL.includes('10.0.2.2')) {
-      urls.push(`${BACKEND_API_BASE_URL.replace('10.0.2.2', '127.0.0.1')}${path}`);
-      urls.push(`${BACKEND_API_BASE_URL.replace('10.0.2.2', 'localhost')}${path}`);
+    return buildCandidateUrlsForTest(BACKEND_API_BASE_URL, path);
+  }
+
+  private parseBaseUrl(baseUrl: string): UrlParts {
+    let matched: RegExpMatchArray | null = baseUrl.match(/^(https?):\/\/([^/:]+):(\d+)(\/.*)$/);
+    if (matched === null) {
+      throw new Error(`Invalid BACKEND_API_BASE_URL: ${baseUrl}`);
     }
-    return this.uniqueUrls(urls);
+    return {
+      protocol: matched[1],
+      host: matched[2],
+      port: matched[3],
+      pathPrefix: matched[4]
+    };
   }
 
   private uniqueUrls(urls: Array<string>): Array<string> {
@@ -161,6 +172,77 @@ class BackendApiService {
   }
 }
 
+export function requestTimeoutConfigForTest(url: string): RequestTimeoutConfig {
+    if (url.includes('/ai/vision/food')) {
+      return {
+        connectTimeout: 12000,
+        readTimeout: 45000
+      };
+    }
+    if (url.includes('/ai/weekly-report')) {
+      return {
+        connectTimeout: 10000,
+        readTimeout: 45000
+      };
+    }
+    if (url.includes('/ai/chat')) {
+      return {
+        connectTimeout: 10000,
+        readTimeout: 30000
+      };
+    }
+    return {
+      connectTimeout: 8000,
+      readTimeout: 12000
+    };
+  }
+
+export function buildCandidateUrlsForTest(baseUrl: string, path: string): Array<string> {
+  let urls: Array<string> = [];
+  let parts: UrlParts = parseBaseUrlForTest(baseUrl);
+  let hosts: Array<string> = [parts.host];
+  if (parts.host === '10.0.2.2') {
+    hosts = ['10.0.2.2', '127.0.0.1', 'localhost'];
+  }
+
+  let ports: Array<string> = [parts.port];
+  let alternatePorts: Array<string> = ['5217', '5300', '5400'];
+  for (let index = 0; index < alternatePorts.length; index++) {
+    if (!ports.includes(alternatePorts[index])) {
+      ports.push(alternatePorts[index]);
+    }
+  }
+
+  for (let hostIndex = 0; hostIndex < hosts.length; hostIndex++) {
+    for (let portIndex = 0; portIndex < ports.length; portIndex++) {
+      urls.push(`${parts.protocol}://${hosts[hostIndex]}:${ports[portIndex]}${parts.pathPrefix}${path}`);
+    }
+  }
+  return uniqueUrlsForTest(urls);
+}
+
+function parseBaseUrlForTest(baseUrl: string): UrlParts {
+  let matched: RegExpMatchArray | null = baseUrl.match(/^(https?):\/\/([^/:]+):(\d+)(\/.*)$/);
+  if (matched === null) {
+    throw new Error(`Invalid BACKEND_API_BASE_URL: ${baseUrl}`);
+  }
+  return {
+    protocol: matched[1],
+    host: matched[2],
+    port: matched[3],
+    pathPrefix: matched[4]
+  };
+}
+
+function uniqueUrlsForTest(urls: Array<string>): Array<string> {
+  let normalized: Array<string> = [];
+  urls.forEach((item: string) => {
+    if (!normalized.includes(item)) {
+      normalized.push(item);
+    }
+  });
+  return normalized;
+}
 interface BackendErrorResponse {
   message?: string;
 }

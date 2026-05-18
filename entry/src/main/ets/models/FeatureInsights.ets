@@ -1,4 +1,5 @@
 import { ExerciseRecordItem, FavoriteFoodItem, MealRecordItem, WaterRecordItem, WeightRecordItem } from './AppState';
+import { ReminderSettings, shouldShowReminderType, SmartReminderType } from './ReminderSettingsController';
 
 export interface TrendDaySummary {
   dayKey: string;
@@ -11,6 +12,7 @@ export interface TrendDaySummary {
 }
 
 export interface SmartReminder {
+  type: SmartReminderType;
   title: string;
   message: string;
   tint: string;
@@ -74,34 +76,38 @@ export function buildMonthCalendarDayKeys(anchorDayKey: string): string[] {
 }
 
 export function buildSmartReminders(water: number, waterGoal: number, dinnerCalories: number,
-  daysSinceWeight: number, shouldCheckDinner: boolean): SmartReminder[] {
+  daysSinceWeight: number, shouldCheckDinner: boolean, settings: ReminderSettings): SmartReminder[] {
   let reminders: SmartReminder[] = [];
-  if (waterGoal > 0 && water < waterGoal * 0.6) {
+  if (shouldShowReminderType(settings, 'water') && waterGoal > 0 && water < waterGoal * 0.6) {
     reminders.push({
+      type: 'water',
       title: '\u996e\u6c34\u8fdb\u5ea6\u504f\u4f4e',
       message: `\u4eca\u65e5\u8fd8\u5dee ${Math.max(0, waterGoal - water)}ml\uff0c\u53ef\u4ee5\u5148\u8865\u4e00\u676f 300ml\u3002`,
       tint: '#32C5F4',
       bgColor: '#E9F9FF'
     });
   }
-  if (shouldCheckDinner && dinnerCalories <= 0) {
+  if (shouldShowReminderType(settings, 'dinner') && shouldCheckDinner && dinnerCalories <= 0) {
     reminders.push({
+      type: 'dinner',
       title: '\u665a\u9910\u8fd8\u6ca1\u8bb0',
       message: '\u5982\u679c\u5df2\u7ecf\u5403\u8fc7\u665a\u9910\uff0c\u8bb0\u4e00\u4e0b\u53ef\u4ee5\u8ba9 AI \u5468\u62a5\u66f4\u51c6\u3002',
       tint: '#8B5CF6',
       bgColor: '#F4EEFF'
     });
   }
-  if (daysSinceWeight >= 3) {
+  if (shouldShowReminderType(settings, 'weight') && daysSinceWeight >= 3) {
     reminders.push({
+      type: 'weight',
       title: '\u9700\u8981\u79f0\u4e00\u6b21\u4f53\u91cd',
       message: `\u5df2\u7ecf ${daysSinceWeight} \u5929\u6ca1\u6709\u65b0\u4f53\u91cd\uff0c\u8d8b\u52bf\u4f1a\u53d8\u5f97\u4e0d\u591f\u8fde\u7eed\u3002`,
       tint: '#F97316',
       bgColor: '#FFF3EA'
     });
   }
-  if (reminders.length === 0) {
+  if (shouldShowReminderType(settings, 'encouragement') && reminders.length === 0) {
     reminders.push({
+      type: 'encouragement',
       title: '\u4eca\u5929\u8282\u594f\u7a33\u5b9a',
       message: '\u5173\u952e\u8bb0\u5f55\u90fd\u5728\u63a8\u8fdb\uff0c\u7ee7\u7eed\u4fdd\u6301\u8fd9\u4e2a\u9891\u7387\u3002',
       tint: '#36C79A',
@@ -197,7 +203,10 @@ export function updateFavoriteFood(favorites: FavoriteFoodItem[], favoriteId: nu
         name: safeName,
         calories: safeCalories,
         source: item.source,
-        lastUsedAt: updatedAt
+        lastUsedAt: updatedAt,
+        defaultMealType: item.defaultMealType,
+        recentUseCount: item.recentUseCount,
+        lastUsedDayKey: item.lastUsedDayKey
       });
     } else {
       next.push(item);

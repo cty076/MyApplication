@@ -10,10 +10,14 @@ function numberFromEnv(value, fallback) {
 
 const config = {
   port: Number(process.env.PORT || 5200),
+  host: process.env.HOST || '0.0.0.0',
   clientOrigin: process.env.CLIENT_ORIGIN || '*',
   dataDir: process.env.DATA_DIR ? path.resolve(process.env.DATA_DIR) : path.join(__dirname, '..', 'data'),
   authTokenSecret: process.env.AUTH_TOKEN_SECRET || 'myapplication-dev-token-secret',
   authTokenTtlMs: numberFromEnv(process.env.AUTH_TOKEN_TTL_MS, 7 * 24 * 60 * 60 * 1000),
+  ai: {
+    provider: process.env.AI_PROVIDER || 'deepseek'
+  },
   deepseek: {
     apiUrl: process.env.DEEPSEEK_API_URL || 'https://api.deepseek.com/chat/completions',
     apiKey: process.env.DEEPSEEK_API_KEY || '',

@@ -30,12 +30,28 @@ function writeStateMap(filePath, stateMap) {
   fs.writeFileSync(filePath, JSON.stringify(stateMap, null, 2), 'utf8');
 }
 
+function normalizeVersion(value) {
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return value;
+  }
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (trimmed.length > 0) {
+      const parsed = Number(trimmed);
+      if (Number.isFinite(parsed)) {
+        return parsed;
+      }
+    }
+  }
+  return 1;
+}
+
 function normalizeUserState(state) {
   if (!state || typeof state !== 'object' || Array.isArray(state)) {
     return null;
   }
 
-  const version = typeof state.version === 'number' ? state.version : 1;
+  const version = normalizeVersion(state.version);
   const profile = state.profile && typeof state.profile === 'object' && !Array.isArray(state.profile)
     ? state.profile
     : {};

@@ -18,6 +18,7 @@ import {
   updateFavoriteFood
 } from '../main/ets/models/FeatureInsights';
 import { ExerciseRecordItem, FavoriteFoodItem, MealRecordItem, WaterRecordItem, WeightRecordItem } from '../main/ets/models/AppState';
+import { buildReminderSettings } from '../main/ets/models/ReminderSettingsController';
 
 export default function featureInsightsTest() {
   describe('featureInsightsTest', () => {
@@ -55,11 +56,20 @@ export default function featureInsightsTest() {
     });
 
     it('buildSmartReminders should call out missing core records', 0, () => {
-      let reminders: SmartReminder[] = buildSmartReminders(500, 2000, 0, 4, true);
+      let reminders: SmartReminder[] = buildSmartReminders(500, 2000, 0, 4, true, buildReminderSettings({
+        notificationEnabled: true,
+        aiDigestEnabled: true,
+        stepSyncEnabled: true,
+        waterReminderEnabled: true,
+        reminderTime: '21:00'
+      }));
 
       expect(reminders.length).assertEqual(3);
+      expect(reminders[0].type).assertEqual('water');
       expect(reminders[0].title).assertEqual('\u996e\u6c34\u8fdb\u5ea6\u504f\u4f4e');
+      expect(reminders[1].type).assertEqual('dinner');
       expect(reminders[1].title).assertEqual('\u665a\u9910\u8fd8\u6ca1\u8bb0');
+      expect(reminders[2].type).assertEqual('weight');
       expect(reminders[2].title).assertEqual('\u9700\u8981\u79f0\u4e00\u6b21\u4f53\u91cd');
     });
 
@@ -95,7 +105,16 @@ export default function featureInsightsTest() {
 
     it('favorite helpers should edit and delete favorite food', 0, () => {
       let favorites: FavoriteFoodItem[] = [
-        { id: 1, name: '\u9e21\u86cb', calories: 120, source: '\u624b\u52a8', lastUsedAt: '08:00' },
+        {
+          id: 1,
+          name: '\u9e21\u86cb',
+          calories: 120,
+          source: '\u624b\u52a8',
+          lastUsedAt: '08:00',
+          defaultMealType: 'breakfast',
+          recentUseCount: 4,
+          lastUsedDayKey: '2026-04-21'
+        },
         { id: 2, name: '\u725b\u5976', calories: 160, source: '\u98df\u7269\u5e93', lastUsedAt: '09:00' }
       ];
 
@@ -104,6 +123,9 @@ export default function featureInsightsTest() {
 
       expect(edited[0].name).assertEqual('\u6c34\u716e\u86cb');
       expect(edited[0].calories).assertEqual(78);
+      expect(edited[0].defaultMealType).assertEqual('breakfast');
+      expect(edited[0].recentUseCount).assertEqual(4);
+      expect(edited[0].lastUsedDayKey).assertEqual('2026-04-21');
       expect(deleted.length).assertEqual(1);
       expect(deleted[0].id).assertEqual(1);
     });

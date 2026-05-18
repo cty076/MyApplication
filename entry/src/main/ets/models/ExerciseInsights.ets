@@ -48,6 +48,20 @@ export function exerciseCaloriesForDuration(item: ExercisePresetItem, duration: 
   return Math.max(1, Math.round((item.calories * duration) / item.duration));
 }
 
+export function recentExerciseDuration(records: ExerciseRecordItem[], item: ExercisePresetItem): number {
+  for (let index = 0; index < records.length; index++) {
+    let record: ExerciseRecordItem = records[index];
+    if (record.name === item.name && record.category === item.category && record.duration > 0) {
+      return record.duration;
+    }
+  }
+  return item.duration;
+}
+
+export function resolvedExerciseDuration(draft: string, records: ExerciseRecordItem[], item: ExercisePresetItem): number {
+  return exerciseDurationValue(draft, recentExerciseDuration(records, item));
+}
+
 export function selectedExerciseCalories(presets: ExercisePresetItem[], selectedExerciseId: number,
   durationDraft: string): number {
   for (let index = 0; index < presets.length; index++) {

@@ -15,3 +15,12 @@
 /backend/.env
 /backend/.npm-cache
 /backend/data
+
+/tools/.tmp
+/backend-log.txt
+/backend-err.txt
+/backend-live.out.log
+/backend-live.err.log
+/tmp-codex-screen.jpeg
+/entry/.hvigor
+

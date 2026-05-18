@@ -64,3 +64,68 @@ test('saves and loads state for the matching user only', () => {
     }
   });
 });
+
+test('preserves explicit version values across save and load round-trip', () => {
+  const tempDir = createTempDir();
+  const store = createUserStateStore(path.join(tempDir, 'user-states.json'));
+
+  store.save('user-a', {
+    version: '7',
+    profile: {
+      profileName: 'Alice'
+    },
+    health: {
+      calories: 520
+    }
+  });
+
+  const loadedState = store.load('user-a');
+
+  assert.deepEqual(loadedState, {
+    version: 7,
+    profile: {
+      profileName: 'Alice'
+    },
+    health: {
+      calories: 520
+    }
+  });
+});
+
+test('keeps numeric version values unchanged during save and load', () => {
+  const tempDir = createTempDir();
+  const store = createUserStateStore(path.join(tempDir, 'user-states.json'));
+
+  store.save('user-a', {
+    version: 9,
+    profile: {
+      profileName: 'Alice'
+    },
+    health: {
+      calories: 520
+    }
+  });
+
+  const loadedState = store.load('user-a');
+
+  assert.equal(loadedState.version, 9);
+});
+
+test('falls back to version 1 when the saved version is invalid', () => {
+  const tempDir = createTempDir();
+  const store = createUserStateStore(path.join(tempDir, 'user-states.json'));
+
+  store.save('user-a', {
+    version: 'not-a-number',
+    profile: {
+      profileName: 'Alice'
+    },
+    health: {
+      calories: 520
+    }
+  });
+
+  const loadedState = store.load('user-a');
+
+  assert.equal(loadedState.version, 1);
+});
