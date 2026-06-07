@@ -41,7 +41,7 @@ HarmonyOS 健康记录 App，包含鸿蒙 ArkTS 客户端、Node.js 后端服务
 - Node.js 18 或更高版本
 - npm
 
-当前后端默认端口是 `5200`。之前 `3100` 在这台 Windows 机器上可能被系统保留，容易出现 `EACCES`，所以项目已切到 `5200`。
+当前后端默认端口是 `5217`。之前 `3100` 和 `5200` 在这台 Windows 机器上可能被系统保留，容易出现 `EACCES`，所以项目已切到 `5217`。
 
 ## 启动后端
 
@@ -54,13 +54,13 @@ npm run dev
 后端启动后默认地址：
 
 ```text
-http://localhost:5200
+http://localhost:5217
 ```
 
 健康检查：
 
 ```text
-GET http://localhost:5200/api/health
+GET http://localhost:5217/api/health
 ```
 
 ## 后端环境变量
@@ -68,7 +68,7 @@ GET http://localhost:5200/api/health
 后端读取 `backend/.env`，这个文件不会提交到 Git。常用配置如下：
 
 ```env
-PORT=5200
+PORT=5217
 CLIENT_ORIGIN=*
 AUTH_TOKEN_SECRET=replace-with-a-long-random-secret
 AUTH_TOKEN_TTL_MS=604800000
@@ -91,6 +91,16 @@ DEMO_PASSWORD=12345678
 
 第三方 API Key 统一放在后端，客户端只请求自己的后端服务。
 
+## 后端数据存储
+
+后端使用 SQLite 数据库，默认数据库文件为：
+
+```text
+backend/data/app.db
+```
+
+首次启动时会自动创建 `users` 和 `user_states` 表。历史版本的 `backend/data/users.json` 和 `backend/data/user-states.json` 会在数据库为空时自动迁移到 SQLite，迁移后仍建议保留或备份旧 JSON 文件一段时间。
+
 ## 客户端连接后端
 
 配置文件：
@@ -100,16 +110,16 @@ DEMO_PASSWORD=12345678
 模拟器默认使用：
 
 ```ts
-export const BACKEND_API_BASE_URL: string = 'http://10.0.2.2:5200/api';
+export const BACKEND_API_BASE_URL: string = 'http://82.156.32.235:5217/api';
 ```
 
 真机调试时，把 `10.0.2.2` 改成电脑的局域网 IP，例如：
 
 ```text
-http://192.168.1.20:5200/api
+http://192.168.1.20:5217/api
 ```
 
-真机和电脑需要在同一个网络里，并确保防火墙允许 `5200` 端口。
+真机和电脑需要在同一个网络里，并确保防火墙允许 `5217` 端口。当前云服务器后端地址为 `http://82.156.32.235:5217/api`。
 
 ## 构建 HarmonyOS 应用
 
@@ -175,15 +185,15 @@ AI 和业务：
 
 ### 后端启动时报 `EACCES`
 
-通常是端口被系统保留或占用。项目默认使用 `5200`，不要改回 `3100`。如果 `5200` 也被占用，可以修改 `backend/.env` 的 `PORT`，同时更新客户端 `BackendConfig.ets`。
+通常是端口被系统保留或占用。项目默认使用 `5217`，不要改回 `3100` 或 `5200`。如果 `5217` 也被占用，可以修改 `backend/.env` 的 `PORT`，同时更新客户端 `BackendConfig.ets`。
 
 ### 模拟器请求不到后端
 
 检查三件事：
 
 - 后端是否已经运行 `npm run dev`
-- 客户端是否使用 `http://10.0.2.2:5200/api`
-- 电脑防火墙是否允许 Node.js 或 `5200` 端口
+- 客户端是否使用 `http://82.156.32.235:5217/api`
+- 电脑防火墙或云服务器安全组是否允许 Node.js 或 `5217` 端口
 
 ### 真机请求不到后端
 

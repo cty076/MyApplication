@@ -13,6 +13,7 @@
 **/.test
 /.appanalyzer
 /backend/.env
+/backend/backend-dev.*.log
 /backend/.npm-cache
 /backend/data
 /key.txt

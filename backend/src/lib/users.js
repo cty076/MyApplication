@@ -1,33 +1,31 @@
-const fs = require('fs');
-const path = require('path');
 const crypto = require('crypto');
 const config = require('../config');
-
-const usersFilePath = path.join(config.dataDir, 'users.json');
-
-function ensureUsersFile() {
-  if (!fs.existsSync(config.dataDir)) {
-    fs.mkdirSync(config.dataDir, { recursive: true });
-  }
-  if (!fs.existsSync(usersFilePath)) {
-    fs.writeFileSync(usersFilePath, '[]', 'utf8');
-  }
-}
+const {
+  migrateLegacyUsers,
+  upsertUserStatement,
+  userRowFromRecord,
+  withDatabase
+} = require('./database');
 
 function readUsers() {
-  ensureUsersFile();
-  const raw = fs.readFileSync(usersFilePath, 'utf8');
-  try {
-    const users = JSON.parse(raw);
-    return Array.isArray(users) ? users : [];
-  } catch (error) {
-    return [];
-  }
+  return withDatabase((db) => {
+    migrateLegacyUsers(db);
+    return db.prepare('SELECT data FROM users ORDER BY lower(email)').all()
+      .map((row) => JSON.parse(row.data));
+  });
 }
 
 function writeUsers(users) {
-  ensureUsersFile();
-  fs.writeFileSync(usersFilePath, JSON.stringify(users, null, 2), 'utf8');
+  withDatabase((db) => {
+    const insert = upsertUserStatement(db);
+    const replaceAll = db.transaction((items) => {
+      db.prepare('DELETE FROM users').run();
+      items.forEach((user) => {
+        insert.run(userRowFromRecord(normalizeUserRecord(user)));
+      });
+    });
+    replaceAll(users);
+  });
 }
 
 function createPasswordHash(password, salt) {

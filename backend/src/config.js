@@ -4,12 +4,15 @@ const dotenv = require('dotenv');
 dotenv.config({ path: path.join(__dirname, '..', '.env') });
 
 function numberFromEnv(value, fallback) {
+  if (String(value ?? '').trim().length === 0) {
+    return fallback;
+  }
   const parsed = Number(value);
   return Number.isFinite(parsed) ? parsed : fallback;
 }
 
 const config = {
-  port: Number(process.env.PORT || 5200),
+  port: numberFromEnv(process.env.PORT, 5217),
   clientOrigin: process.env.CLIENT_ORIGIN || '*',
   dataDir: process.env.DATA_DIR ? path.resolve(process.env.DATA_DIR) : path.join(__dirname, '..', 'data'),
   authTokenSecret: process.env.AUTH_TOKEN_SECRET || 'myapplication-dev-token-secret',

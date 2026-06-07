@@ -1,34 +1,6 @@
-const fs = require('fs');
 const path = require('path');
 const config = require('../config');
-
-function ensureStateFile(filePath) {
-  const dirPath = path.dirname(filePath);
-  if (!fs.existsSync(dirPath)) {
-    fs.mkdirSync(dirPath, { recursive: true });
-  }
-  if (!fs.existsSync(filePath)) {
-    fs.writeFileSync(filePath, '{}', 'utf8');
-  }
-}
-
-function readStateMap(filePath) {
-  ensureStateFile(filePath);
-  const raw = fs.readFileSync(filePath, 'utf8');
-  try {
-    const parsed = JSON.parse(raw);
-    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-      return parsed;
-    }
-  } catch (error) {
-  }
-  return {};
-}
-
-function writeStateMap(filePath, stateMap) {
-  ensureStateFile(filePath);
-  fs.writeFileSync(filePath, JSON.stringify(stateMap, null, 2), 'utf8');
-}
+const { defaultDatabasePath, migrateLegacyStates, withDatabase } = require('./database');
 
 function normalizeUserState(state) {
   if (!state || typeof state !== 'object' || Array.isArray(state)) {
@@ -50,12 +22,35 @@ function normalizeUserState(state) {
   };
 }
 
-function createUserStateStore(filePath = path.join(config.dataDir, 'user-states.json')) {
+function resolveStorePaths(filePath = defaultDatabasePath()) {
+  if (path.extname(filePath).toLowerCase() === '.json') {
+    return {
+      dbPath: path.join(path.dirname(filePath), 'app.db'),
+      legacyStatePath: filePath
+    };
+  }
+  return {
+    dbPath: filePath,
+    legacyStatePath: path.join(path.dirname(filePath), 'user-states.json')
+  };
+}
+
+function createUserStateStore(filePath = defaultDatabasePath()) {
+  const { dbPath, legacyStatePath } = resolveStorePaths(filePath);
   return {
     load(userId) {
-      const stateMap = readStateMap(filePath);
-      const userState = stateMap[String(userId || '')];
-      return normalizeUserState(userState);
+      return withDatabase((db) => {
+        migrateLegacyStates(db, legacyStatePath);
+        const row = db.prepare('SELECT state_json FROM user_states WHERE user_id = ?').get(String(userId || ''));
+        if (!row) {
+          return null;
+        }
+        try {
+          return normalizeUserState(JSON.parse(row.state_json));
+        } catch (error) {
+          return null;
+        }
+      }, dbPath);
     },
     save(userId, state) {
       const normalizedUserId = String(userId || '').trim();
@@ -68,9 +63,16 @@ function createUserStateStore(filePath = path.join(config.dataDir, 'user-states.
         throw new Error('用户状态格式不正确');
       }
 
-      const stateMap = readStateMap(filePath);
-      stateMap[normalizedUserId] = normalizedState;
-      writeStateMap(filePath, stateMap);
+      withDatabase((db) => {
+        migrateLegacyStates(db, legacyStatePath);
+        db.prepare(`
+          INSERT INTO user_states (user_id, state_json, updated_at)
+          VALUES (?, ?, ?)
+          ON CONFLICT(user_id) DO UPDATE SET
+            state_json = excluded.state_json,
+            updated_at = excluded.updated_at
+        `).run(normalizedUserId, JSON.stringify(normalizedState), new Date().toISOString());
+      }, dbPath);
       return normalizedState;
     },
     clear(userId) {
@@ -79,9 +81,9 @@ function createUserStateStore(filePath = path.join(config.dataDir, 'user-states.
         return;
       }
 
-      const stateMap = readStateMap(filePath);
-      delete stateMap[normalizedUserId];
-      writeStateMap(filePath, stateMap);
+      withDatabase((db) => {
+        db.prepare('DELETE FROM user_states WHERE user_id = ?').run(normalizedUserId);
+      }, dbPath);
     }
   };
 }
